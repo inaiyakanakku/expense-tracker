@@ -3,9 +3,11 @@ import { File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { getDb } from '../db/client';
+import { enqueueSyncOutbox } from '../db/syncOutbox';
 import { getLocalDateStr } from '../utils/dates';
 import { formatInr } from '../utils/money';
 import { reconcileAllActiveSchedulesSweep } from './reconcileSweep';
+import { scheduleBackgroundSync } from './syncService';
 
 function escapeCsvField(value: unknown): string {
   if (value == null) return '';
@@ -203,31 +205,39 @@ export async function restoreBackupFromJsonString(
 
   const payload = validateBackupPayload(parsed);
   const db = await getDb();
+  const nowIso = new Date().toISOString();
 
   await db.withTransactionAsync(async () => {
     for (const c of payload.data.categories) {
+      const catId = String(c.id);
+      const updatedAt = c.updated_at != null ? String(c.updated_at) : nowIso;
       await db.runAsync(
-        `INSERT OR REPLACE INTO categories (id, name, icon, is_system)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT OR REPLACE INTO categories (id, name, icon, is_system, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
         [
-          String(c.id),
+          catId,
           String(c.name ?? 'Category'),
           c.icon != null ? String(c.icon) : null,
           Number(c.is_system ?? 0),
+          updatedAt,
         ]
       );
+      await enqueueSyncOutbox(db, 'categories', catId, 'upsert', updatedAt);
     }
 
     for (const a of payload.data.assets) {
+      const assetId = String(a.id);
+      const createdAt = String(a.created_at ?? nowIso);
+      const updatedAt = a.updated_at != null ? String(a.updated_at) : createdAt;
       await db.runAsync(
         `INSERT OR REPLACE INTO assets (
           id, name, asset_type, brand, model, identifier_code,
           purchase_date, purchase_price_minor, warranty_expires_on,
           current_odometer_km, service_vendor_name, service_vendor_phone,
-          is_archived, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          is_archived, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          String(a.id),
+          assetId,
           String(a.name ?? 'Asset'),
           String(a.asset_type ?? 'custom_asset'),
           a.brand != null ? String(a.brand) : null,
@@ -240,20 +250,24 @@ export async function restoreBackupFromJsonString(
           a.service_vendor_name != null ? String(a.service_vendor_name) : null,
           a.service_vendor_phone != null ? String(a.service_vendor_phone) : null,
           Number(a.is_archived ?? 0),
-          String(a.created_at ?? new Date().toISOString()),
+          createdAt,
+          updatedAt,
         ]
       );
+      await enqueueSyncOutbox(db, 'assets', assetId, 'upsert', updatedAt);
     }
 
     for (const s of payload.data.schedules) {
+      const scheduleId = String(s.id);
+      const updatedAt = s.updated_at != null ? String(s.updated_at) : nowIso;
       await db.runAsync(
         `INSERT OR REPLACE INTO maintenance_schedules (
           id, asset_id, title, schedule_kind, interval_months, interval_km,
           fixed_due_date, lead_days, last_completed_on, last_odometer_km,
-          next_due_date, next_due_km, snoozed_until, notification_ids_json, is_active
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?)`,
+          next_due_date, next_due_km, snoozed_until, notification_ids_json, is_active, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
         [
-          String(s.id),
+          scheduleId,
           String(s.asset_id),
           String(s.title ?? 'Maintenance'),
           String(s.schedule_kind ?? 'recurring_time'),
@@ -267,18 +281,23 @@ export async function restoreBackupFromJsonString(
           s.next_due_km != null ? Number(s.next_due_km) : null,
           s.snoozed_until != null ? String(s.snoozed_until) : null,
           Number(s.is_active ?? 1),
+          updatedAt,
         ]
       );
+      await enqueueSyncOutbox(db, 'schedules', scheduleId, 'upsert', updatedAt);
     }
 
     for (const e of payload.data.expenses) {
+      const expenseId = String(e.id);
+      const createdAt = String(e.created_at ?? nowIso);
+      const updatedAt = e.updated_at != null ? String(e.updated_at) : createdAt;
       await db.runAsync(
         `INSERT OR REPLACE INTO expenses (
           id, category_id, asset_id, schedule_id, amount_minor, expense_date,
-          expense_type, payment_method, odometer_km, merchant_name, notes, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          expense_type, payment_method, odometer_km, merchant_name, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          String(e.id),
+          expenseId,
           e.category_id != null ? String(e.category_id) : null,
           e.asset_id != null ? String(e.asset_id) : null,
           e.schedule_id != null ? String(e.schedule_id) : null,
@@ -289,9 +308,11 @@ export async function restoreBackupFromJsonString(
           e.odometer_km != null ? Number(e.odometer_km) : null,
           e.merchant_name != null ? String(e.merchant_name) : null,
           e.notes != null ? String(e.notes) : null,
-          String(e.created_at ?? new Date().toISOString()),
+          createdAt,
+          updatedAt,
         ]
       );
+      await enqueueSyncOutbox(db, 'expenses', expenseId, 'upsert', updatedAt);
     }
 
     for (const att of payload.data.attachments) {
@@ -305,13 +326,14 @@ export async function restoreBackupFromJsonString(
           att.asset_id != null ? String(att.asset_id) : null,
           String(att.local_uri ?? ''),
           String(att.mime_type ?? 'image/jpeg'),
-          String(att.created_at ?? new Date().toISOString()),
+          String(att.created_at ?? nowIso),
         ]
       );
     }
   });
 
   await reconcileAllActiveSchedulesSweep();
+  scheduleBackgroundSync();
 
   return {
     categories: payload.data.categories.length,

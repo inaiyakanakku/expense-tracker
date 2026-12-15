@@ -5,6 +5,7 @@ import * as Notifications from 'expo-notifications';
 import { getDb } from '../db/client';
 import { seedDefaultCategories } from '../db/seed';
 import { reconcileUpcomingSchedulesSweep } from '../services/reconcileSweep';
+import { startSyncListeners, syncNow } from '../services/syncService';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -86,12 +87,18 @@ export default function RootLayout() {
   }, [routeFromNotificationResponse]);
 
   useEffect(() => {
+    if (!isReady) return;
+    const stopSyncListeners = startSyncListeners();
     const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active' && isReady) {
+      if (nextState === 'active') {
         reconcileUpcomingSchedulesSweep(90).catch(() => {});
+        void syncNow('app_active');
       }
     });
-    return () => appStateSub.remove();
+    return () => {
+      stopSyncListeners();
+      appStateSub.remove();
+    };
   }, [isReady]);
 
   if (bootError) {

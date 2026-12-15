@@ -1,7 +1,9 @@
 import * as Crypto from 'expo-crypto';
 import { getDb } from '../client';
+import { enqueueSyncOutbox } from '../syncOutbox';
 import { ScheduleKind } from '../../types/models';
 import { computeNextDueDate } from '../../services/notifications';
+import { scheduleBackgroundSync } from '../../services/syncService';
 import { getLocalDatePlusDays, getLocalDateStr } from '../../utils/dates';
 import { syncScheduleNotificationsById } from './scheduleRepo';
 
@@ -137,6 +139,7 @@ export async function createCustomSchedule(
   const leadDays = input.leadDays ?? 15;
   const baselineDate =
     input.lastCompletedOn ?? asset.purchase_date ?? getLocalDateStr();
+  const nowIso = new Date().toISOString();
 
   const nextDueDate = computeNextDueDate(
     {
@@ -161,29 +164,34 @@ export async function createCustomSchedule(
       ? asset.current_odometer_km + input.intervalKm
       : input.intervalKm ?? null;
 
-  await db.runAsync(
-    `INSERT INTO maintenance_schedules (
-      id, asset_id, title, schedule_kind, interval_months, interval_km,
-      fixed_due_date, lead_days, last_completed_on, last_odometer_km,
-      next_due_date, next_due_km, notification_ids_json, is_active
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 1)`,
-    [
-      scheduleId,
-      asset.id,
-      input.title.trim(),
-      input.scheduleKind,
-      input.intervalMonths ?? null,
-      input.intervalKm ?? null,
-      input.fixedDueDate ?? null,
-      leadDays,
-      input.scheduleKind === 'fixed_date' ? null : baselineDate,
-      asset.current_odometer_km ?? null,
-      nextDueDate,
-      nextDueKm,
-    ]
-  );
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO maintenance_schedules (
+        id, asset_id, title, schedule_kind, interval_months, interval_km,
+        fixed_due_date, lead_days, last_completed_on, last_odometer_km,
+        next_due_date, next_due_km, notification_ids_json, is_active, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 1, ?)`,
+      [
+        scheduleId,
+        asset.id,
+        input.title.trim(),
+        input.scheduleKind,
+        input.intervalMonths ?? null,
+        input.intervalKm ?? null,
+        input.fixedDueDate ?? null,
+        leadDays,
+        input.scheduleKind === 'fixed_date' ? null : baselineDate,
+        asset.current_odometer_km ?? null,
+        nextDueDate,
+        nextDueKm,
+        nowIso,
+      ]
+    );
+    await enqueueSyncOutbox(db, 'schedules', scheduleId, 'upsert', nowIso);
+  });
 
   await syncScheduleNotificationsById(scheduleId, { triggerOdometerAlert: true });
+  scheduleBackgroundSync();
   return scheduleId;
 }
 
@@ -193,10 +201,17 @@ export async function snoozeScheduleByDays(
 ): Promise<string> {
   const db = await getDb();
   const snoozeTo = getLocalDatePlusDays(days);
-  await db.runAsync(
-    `UPDATE maintenance_schedules SET snoozed_until = ? WHERE id = ?`,
-    [snoozeTo, scheduleId]
-  );
+  const nowIso = new Date().toISOString();
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `UPDATE maintenance_schedules SET snoozed_until = ?, updated_at = ? WHERE id = ?`,
+      [snoozeTo, nowIso, scheduleId]
+    );
+    await enqueueSyncOutbox(db, 'schedules', scheduleId, 'upsert', nowIso);
+  });
+
   await syncScheduleNotificationsById(scheduleId);
+  scheduleBackgroundSync();
   return snoozeTo;
 }

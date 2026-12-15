@@ -1,7 +1,9 @@
 import * as Crypto from 'expo-crypto';
 import { getDb } from './client';
+import { enqueueSyncOutbox } from './syncOutbox';
 import { ASSET_TEMPLATES, AssetTemplate } from '../constants/assetTemplates';
 import { computeNextDueDate } from '../services/notifications';
+import { scheduleBackgroundSync } from '../services/syncService';
 import { syncScheduleNotificationsById } from './repositories/scheduleRepo';
 import { getLocalDateStr } from '../utils/dates';
 
@@ -20,13 +22,14 @@ export const SYSTEM_CATEGORIES = [
 
 export async function seedDefaultCategories(): Promise<void> {
   const db = await getDb();
+  const nowIso = new Date().toISOString();
 
   await db.withTransactionAsync(async () => {
     for (const cat of SYSTEM_CATEGORIES) {
       await db.runAsync(
-        `INSERT OR IGNORE INTO categories (id, name, icon, is_system)
-         VALUES (?, ?, ?, 1)`,
-        [cat.id, cat.name, cat.icon]
+        `INSERT OR IGNORE INTO categories (id, name, icon, is_system, updated_at)
+         VALUES (?, ?, ?, 1, ?)`,
+        [cat.id, cat.name, cat.icon, nowIso]
       );
     }
   });
@@ -67,8 +70,8 @@ export async function createAssetFromTemplate(
         id, name, asset_type, brand, model, identifier_code,
         purchase_date, purchase_price_minor, warranty_expires_on,
         current_odometer_km, service_vendor_name, service_vendor_phone,
-        is_archived, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        is_archived, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       [
         assetId,
         input.customName.trim(),
@@ -83,8 +86,10 @@ export async function createAssetFromTemplate(
         input.serviceVendorName ?? null,
         input.serviceVendorPhone ?? null,
         nowIso,
+        nowIso,
       ]
     );
+    await enqueueSyncOutbox(db, 'assets', assetId, 'upsert', nowIso);
 
     for (const preset of template.schedules) {
       const scheduleId = Crypto.randomUUID();
@@ -118,8 +123,8 @@ export async function createAssetFromTemplate(
         `INSERT INTO maintenance_schedules (
           id, asset_id, title, schedule_kind, interval_months, interval_km,
           lead_days, last_completed_on, last_odometer_km, next_due_date,
-          next_due_km, notification_ids_json, is_active
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 1)`,
+          next_due_km, notification_ids_json, is_active, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 1, ?)`,
         [
           scheduleId,
           assetId,
@@ -132,14 +137,17 @@ export async function createAssetFromTemplate(
           input.currentOdometerKm ?? null,
           nextDueDate,
           nextDueKm,
+          nowIso,
         ]
       );
+      await enqueueSyncOutbox(db, 'schedules', scheduleId, 'upsert', nowIso);
     }
   });
 
   for (const scheduleId of createdScheduleIds) {
     await syncScheduleNotificationsById(scheduleId, { triggerOdometerAlert: true });
   }
+  scheduleBackgroundSync();
 
   return assetId;
 }

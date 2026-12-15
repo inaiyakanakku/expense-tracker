@@ -1,0 +1,378 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Standard-edition Cloud Firestore database, strictly owner-scoped
+// per signed-in Firebase Auth user (`request.auth.uid == userId`).
+//
+// Document: /users/{userId}
+//   Optional user profile & sync metadata.
+//   Fields:
+//     - email: string | null (optional, valid email <= 320 chars)
+//     - updatedAt: string (required, ISO 8601 UTC/offset timestamp)
+//
+// Collection: /users/{userId}/categories/{categoryId}
+// Document ID: categoryId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == categoryId, 1-128 chars, immutable)
+//     - name: string (required, 1-100 chars)
+//     - icon: string | null (optional/nullable, 0-100 chars)
+//     - isSystem: bool (required)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
+//
+// Collection: /users/{userId}/assets/{assetId}
+// Document ID: assetId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == assetId, 1-128 chars, immutable)
+//     - name: string (required, 1-150 chars)
+//     - assetType: string (required, 1-64 chars)
+//     - brand: string | null (optional/nullable, 0-100 chars)
+//     - model: string | null (optional/nullable, 0-100 chars)
+//     - identifierCode: string | null (optional/nullable, 0-100 chars)
+//     - purchaseDate: string | null (optional/nullable, YYYY-MM-DD)
+//     - purchasePriceMinor: int (required, >= 0)
+//     - warrantyExpiresOn: string | null (optional/nullable, YYYY-MM-DD)
+//     - currentOdometerKm: int | null (optional/nullable, >= 0)
+//     - serviceVendorName: string | null (optional/nullable, 0-150 chars)
+//     - serviceVendorPhone: string | null (optional/nullable, 0-40 chars)
+//     - isArchived: bool (required)
+//     - createdAt: string (required, ISO 8601 timestamp, immutable)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
+//
+// Collection: /users/{userId}/schedules/{scheduleId}
+// Document ID: scheduleId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == scheduleId, 1-128 chars, immutable)
+//     - assetId: string (required, 1-128 chars, immutable)
+//     - title: string (required, 1-150 chars)
+//     - scheduleKind: string (required, in ['recurring_time', 'recurring_odometer', 'fixed_date'])
+//     - intervalMonths: int | null (optional/nullable, > 0)
+//     - intervalKm: int | null (optional/nullable, > 0)
+//     - fixedDueDate: string | null (optional/nullable, YYYY-MM-DD)
+//     - leadDays: int (required, >= 0)
+//     - lastCompletedOn: string | null (optional/nullable, YYYY-MM-DD)
+//     - lastOdometerKm: int | null (optional/nullable, >= 0)
+//     - nextDueDate: string | null (optional/nullable, YYYY-MM-DD)
+//     - nextDueKm: int | null (optional/nullable, >= 0)
+//     - snoozedUntil: string | null (optional/nullable, YYYY-MM-DD)
+//     - isActive: bool (required)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
+//
+// Collection: /users/{userId}/expenses/{expenseId}
+// Document ID: expenseId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == expenseId, 1-128 chars, immutable)
+//     - categoryId: string | null (optional/nullable, 1-128 chars)
+//     - assetId: string | null (optional/nullable, 1-128 chars)
+//     - scheduleId: string | null (optional/nullable, 1-128 chars)
+//     - amountMinor: int (required, > 0 when not soft-deleted, >= 0 when deletedAt is string)
+//     - expenseDate: string (required, YYYY-MM-DD)
+//     - expenseType: string (required, in ['general', 'routine_service', 'repair', 'fuel', 'insurance_amc'])
+//     - paymentMethod: string | null (optional/nullable, 0-64 chars)
+//     - odometerKm: int | null (optional/nullable, >= 0)
+//     - merchantName: string | null (optional/nullable, 0-150 chars)
+//     - notes: string | null (optional/nullable, 0-1000 chars)
+//     - createdAt: string (required, ISO 8601 timestamp, immutable)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNullableString(val, minLen, maxLen) {
+      return val == null || isBoundedString(val, minLen, maxLen);
+    }
+
+    function hasNullableString(data, field, minLen, maxLen) {
+      return !(field in data) || isNullableString(data[field], minLen, maxLen);
+    }
+
+    function isBoundedInt(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isNullableInt(val, minVal, maxVal) {
+      return val == null || isBoundedInt(val, minVal, maxVal);
+    }
+
+    function hasNullableInt(data, field, minVal, maxVal) {
+      return !(field in data) || isNullableInt(data[field], minVal, maxVal);
+    }
+
+    function isValidEmail(val) {
+      return isBoundedString(val, 3, 320) &&
+        val.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function hasNullableEmail(data, field) {
+      return !(field in data) || data[field] == null || isValidEmail(data[field]);
+    }
+
+    function isIsoDate(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$");
+    }
+
+    function hasNullableIsoDate(data, field) {
+      return !(field in data) || data[field] == null || isIsoDate(data[field]);
+    }
+
+    function isIsoTimestamp(val) {
+      return isBoundedString(val, 20, 40) &&
+        val.matches("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d{1,9})?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)$");
+    }
+
+    function hasNullableIsoTimestamp(data, field) {
+      return !(field in data) || data[field] == null || isIsoTimestamp(data[field]);
+    }
+
+    function isCreatedAtImmutable() {
+      return !('createdAt' in resource.data) ||
+        ('createdAt' in request.resource.data && request.resource.data.createdAt == resource.data.createdAt);
+    }
+
+    function isAssetIdImmutable() {
+      return !('assetId' in resource.data) ||
+        ('assetId' in request.resource.data && request.resource.data.assetId == resource.data.assetId);
+    }
+
+    function isValidTombstone(data, docId) {
+      return hasOnlyAllowedFields(data, ['id', 'updatedAt', 'deletedAt']) &&
+        hasRequiredFields(data, ['id', 'updatedAt', 'deletedAt']) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == docId &&
+        isIsoTimestamp(data.updatedAt) &&
+        isIsoTimestamp(data.deletedAt);
+    }
+
+    function isSoftDeleted(data) {
+      return 'deletedAt' in data && data.deletedAt is string;
+    }
+
+    // ===============================================================
+    // Domain Validators (Called on BOTH create and update)
+    // ===============================================================
+
+    function isValidUserProfile(data) {
+      return hasOnlyAllowedFields(data, ['email', 'updatedAt']) &&
+        hasRequiredFields(data, ['updatedAt']) &&
+        hasNullableEmail(data, 'email') &&
+        isIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidCategory(data, categoryId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'name', 'icon', 'isSystem', 'updatedAt', 'deletedAt'
+        ]) &&
+        hasRequiredFields(data, ['id', 'name', 'isSystem', 'updatedAt']) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == categoryId &&
+        isBoundedString(data.name, 1, 100) &&
+        hasNullableString(data, 'icon', 0, 100) &&
+        data.isSystem is bool &&
+        isIsoTimestamp(data.updatedAt) &&
+        hasNullableIsoTimestamp(data, 'deletedAt');
+    }
+
+    function isValidAsset(data, assetId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'name', 'assetType', 'brand', 'model', 'identifierCode',
+          'purchaseDate', 'purchasePriceMinor', 'warrantyExpiresOn',
+          'currentOdometerKm', 'serviceVendorName', 'serviceVendorPhone',
+          'isArchived', 'createdAt', 'updatedAt', 'deletedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'name', 'assetType', 'purchasePriceMinor',
+          'isArchived', 'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == assetId &&
+        isBoundedString(data.name, 1, 150) &&
+        isBoundedString(data.assetType, 1, 64) &&
+        hasNullableString(data, 'brand', 0, 100) &&
+        hasNullableString(data, 'model', 0, 100) &&
+        hasNullableString(data, 'identifierCode', 0, 100) &&
+        hasNullableIsoDate(data, 'purchaseDate') &&
+        isBoundedInt(data.purchasePriceMinor, 0, 1000000000000) &&
+        hasNullableIsoDate(data, 'warrantyExpiresOn') &&
+        hasNullableInt(data, 'currentOdometerKm', 0, 10000000) &&
+        hasNullableString(data, 'serviceVendorName', 0, 150) &&
+        hasNullableString(data, 'serviceVendorPhone', 0, 40) &&
+        data.isArchived is bool &&
+        isIsoTimestamp(data.createdAt) &&
+        isIsoTimestamp(data.updatedAt) &&
+        hasNullableIsoTimestamp(data, 'deletedAt');
+    }
+
+    function isValidSchedule(data, scheduleId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'assetId', 'title', 'scheduleKind',
+          'intervalMonths', 'intervalKm', 'fixedDueDate', 'leadDays',
+          'lastCompletedOn', 'lastOdometerKm', 'nextDueDate', 'nextDueKm',
+          'snoozedUntil', 'isActive', 'updatedAt', 'deletedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'assetId', 'title', 'scheduleKind',
+          'leadDays', 'isActive', 'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == scheduleId &&
+        isBoundedString(data.assetId, 1, 128) &&
+        isBoundedString(data.title, 1, 150) &&
+        data.scheduleKind in ['recurring_time', 'recurring_odometer', 'fixed_date'] &&
+        hasNullableInt(data, 'intervalMonths', 1, 1200) &&
+        hasNullableInt(data, 'intervalKm', 1, 10000000) &&
+        hasNullableIsoDate(data, 'fixedDueDate') &&
+        isBoundedInt(data.leadDays, 0, 3650) &&
+        hasNullableIsoDate(data, 'lastCompletedOn') &&
+        hasNullableInt(data, 'lastOdometerKm', 0, 10000000) &&
+        hasNullableIsoDate(data, 'nextDueDate') &&
+        hasNullableInt(data, 'nextDueKm', 0, 10000000) &&
+        hasNullableIsoDate(data, 'snoozedUntil') &&
+        data.isActive is bool &&
+        isIsoTimestamp(data.updatedAt) &&
+        hasNullableIsoTimestamp(data, 'deletedAt');
+    }
+
+    function isValidExpense(data, expenseId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'categoryId', 'assetId', 'scheduleId',
+          'amountMinor', 'expenseDate', 'expenseType',
+          'paymentMethod', 'odometerKm', 'merchantName', 'notes',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'amountMinor', 'expenseDate', 'expenseType',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == expenseId &&
+        hasNullableString(data, 'categoryId', 1, 128) &&
+        hasNullableString(data, 'assetId', 1, 128) &&
+        hasNullableString(data, 'scheduleId', 1, 128) &&
+        isBoundedInt(data.amountMinor, 0, 1000000000000) &&
+        (data.amountMinor > 0 || isSoftDeleted(data)) &&
+        isIsoDate(data.expenseDate) &&
+        data.expenseType in ['general', 'routine_service', 'repair', 'fuel', 'insurance_amc'] &&
+        hasNullableString(data, 'paymentMethod', 0, 64) &&
+        hasNullableInt(data, 'odometerKm', 0, 10000000) &&
+        hasNullableString(data, 'merchantName', 0, 150) &&
+        hasNullableString(data, 'notes', 0, 1000) &&
+        isIsoTimestamp(data.createdAt) &&
+        isIsoTimestamp(data.updatedAt) &&
+        hasNullableIsoTimestamp(data, 'deletedAt');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(userId) && isValidUserProfile(request.resource.data);
+      allow delete: if isOwner(userId);
+
+      match /categories/{categoryId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          isValidCategory(request.resource.data, categoryId) ||
+          isValidTombstone(request.resource.data, categoryId)
+        );
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          (
+            isValidCategory(request.resource.data, categoryId) ||
+            isValidTombstone(request.resource.data, categoryId)
+          );
+        allow delete: if isOwner(userId);
+      }
+
+      match /assets/{assetId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          isValidAsset(request.resource.data, assetId) ||
+          isValidTombstone(request.resource.data, assetId)
+        );
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          (
+            (isValidAsset(request.resource.data, assetId) && isCreatedAtImmutable()) ||
+            isValidTombstone(request.resource.data, assetId)
+          );
+        allow delete: if isOwner(userId);
+      }
+
+      match /schedules/{scheduleId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          isValidSchedule(request.resource.data, scheduleId) ||
+          isValidTombstone(request.resource.data, scheduleId)
+        );
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          (
+            (isValidSchedule(request.resource.data, scheduleId) && isAssetIdImmutable()) ||
+            isValidTombstone(request.resource.data, scheduleId)
+          );
+        allow delete: if isOwner(userId);
+      }
+
+      match /expenses/{expenseId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          isValidExpense(request.resource.data, expenseId) ||
+          isValidTombstone(request.resource.data, expenseId)
+        );
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          (
+            (isValidExpense(request.resource.data, expenseId) && isCreatedAtImmutable()) ||
+            isValidTombstone(request.resource.data, expenseId)
+          );
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

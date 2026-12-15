@@ -23,19 +23,22 @@
   - `expo-image-picker`: Camera & photo library capture.
   - `expo-notifications`: Date triggers (`SchedulableTriggerInputTypes.DATE`) + Android channel `maintenance-reminders`.
   - `expo-document-picker` & `expo-sharing` & `expo-print`: JSON restore, CSV/JSON share, HTML-to-PDF asset service report.
+  - `firebase` + `@react-native-async-storage/async-storage` + `@react-native-community/netinfo`: Offline-first cloud sync via Firebase Auth (Email/Password) and Cloud Firestore (`users/{uid}/categories|assets|schedules|expenses`).
 - **Permissions (`app.json`):**
   - iOS: `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`.
   - Android: `CAMERA`, `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `SCHEDULE_EXACT_ALARM`.
 
 ---
 
-## 3. Database Schema Contracts (`PRAGMA user_version = 1`)
+## 3. Database Schema Contracts (`PRAGMA user_version = 2`)
 Defined in `src/db/client.ts`:
-- `categories`: `id` (TEXT PK), `name` (TEXT), `icon` (TEXT), `is_system` (INTEGER 0/1).
-- `assets`: `id` (TEXT PK), `name` (TEXT), `asset_type` (TEXT: `vehicle_2w` | `vehicle_4w` | `split_ac` | `ro_purifier` | `washing_machine` | `inverter_battery` | `refrigerator` | `custom_asset`), `brand`, `model`, `identifier_code`, `purchase_date`, `purchase_price_minor` (INTEGER), `warranty_expires_on`, `current_odometer_km` (INTEGER), `service_vendor_name`, `service_vendor_phone`, `is_archived` (INTEGER), `created_at`.
-- `maintenance_schedules`: `id` (TEXT PK), `asset_id` (TEXT FK → `assets.id` ON DELETE CASCADE), `title`, `schedule_kind` (`recurring_time` | `recurring_odometer` | `fixed_date`), `interval_months` (INTEGER), `interval_km` (INTEGER), `fixed_due_date`, `lead_days` (INTEGER), `last_completed_on`, `last_odometer_km` (INTEGER), `next_due_date`, `next_due_km` (INTEGER), `snoozed_until`, `notification_ids_json` (TEXT JSON array), `is_active` (INTEGER).
-- `expenses`: `id` (TEXT PK), `category_id` (TEXT FK → `categories.id` ON DELETE SET NULL), `asset_id` (TEXT FK → `assets.id` ON DELETE SET NULL), `schedule_id` (TEXT FK → `maintenance_schedules.id` ON DELETE SET NULL), `amount_minor` (INTEGER), `expense_date` (`YYYY-MM-DD`), `expense_type` (`general` | `routine_service` | `repair` | `fuel` | `insurance_amc`), `payment_method`, `odometer_km` (INTEGER), `merchant_name`, `notes`, `created_at`.
-- `expense_attachments`: `id` (TEXT PK), `expense_id` (TEXT FK → `expenses.id` ON DELETE CASCADE), `asset_id` (TEXT FK → `assets.id` ON DELETE CASCADE), `local_uri`, `mime_type`, `created_at`.
+- `categories`: `id` (TEXT PK), `name` (TEXT), `icon` (TEXT), `is_system` (INTEGER 0/1), `updated_at` (TEXT).
+- `assets`: `id` (TEXT PK), `name` (TEXT), `asset_type` (TEXT: `vehicle_2w` | `vehicle_4w` | `split_ac` | `ro_purifier` | `washing_machine` | `inverter_battery` | `refrigerator` | `custom_asset`), `brand`, `model`, `identifier_code`, `purchase_date`, `purchase_price_minor` (INTEGER), `warranty_expires_on`, `current_odometer_km` (INTEGER), `service_vendor_name`, `service_vendor_phone`, `is_archived` (INTEGER), `created_at`, `updated_at` (TEXT).
+- `maintenance_schedules`: `id` (TEXT PK), `asset_id` (TEXT FK → `assets.id` ON DELETE CASCADE), `title`, `schedule_kind` (`recurring_time` | `recurring_odometer` | `fixed_date`), `interval_months` (INTEGER), `interval_km` (INTEGER), `fixed_due_date`, `lead_days` (INTEGER), `last_completed_on`, `last_odometer_km` (INTEGER), `next_due_date`, `next_due_km` (INTEGER), `snoozed_until`, `notification_ids_json` (TEXT JSON array), `is_active` (INTEGER), `updated_at` (TEXT).
+- `expenses`: `id` (TEXT PK), `category_id` (TEXT FK → `categories.id` ON DELETE SET NULL), `asset_id` (TEXT FK → `assets.id` ON DELETE SET NULL), `schedule_id` (TEXT FK → `maintenance_schedules.id` ON DELETE SET NULL), `amount_minor` (INTEGER), `expense_date` (`YYYY-MM-DD`), `expense_type` (`general` | `routine_service` | `repair` | `fuel` | `insurance_amc`), `payment_method`, `odometer_km` (INTEGER), `merchant_name`, `notes`, `created_at`, `updated_at` (TEXT).
+- `expense_attachments`: `id` (TEXT PK), `expense_id` (TEXT FK → `expenses.id` ON DELETE CASCADE), `asset_id` (TEXT FK → `assets.id` ON DELETE CASCADE), `local_uri`, `mime_type`, `created_at` (kept local on device; not uploaded to Firebase Storage on Spark).
+- `sync_outbox`: `id` (TEXT PK `${entity_type}:${entity_id}`), `entity_type`, `entity_id`, `operation` (`upsert` | `delete`), `updated_at`, `attempts` (INTEGER), `last_error`.
+- `sync_meta`: `key` (TEXT PK), `value` (`synced_uid`, `last_pulled_at`, `last_synced_at`, `last_sync_error`).
 - **Indexes:** `idx_expenses_date`, `idx_expenses_asset`, `idx_schedules_due`.
 
 ---
@@ -64,12 +67,16 @@ Defined in `src/db/client.ts`:
   - `src/utils/scheduleMath.ts`: `computeNextDueDate`, `resolveScheduleTriggerDate`.
 - **Constants & Database:**
   - `src/constants/assetTemplates.ts`: `ASSET_TEMPLATES` (8 presets).
-  - `src/db/client.ts`: `getDb`.
+  - `src/db/client.ts`: `getDb` (SQLite schema v1 + v2 sync migration).
+  - `src/db/syncOutbox.ts`: `enqueueSyncOutbox` (transactional outbox enqueueing).
   - `src/db/seed.ts`: `SYSTEM_CATEGORIES`, `seedDefaultCategories`, `createAssetFromTemplate`.
   - `src/db/repositories/assetRepo.ts`: `getMonthlySpendSummary`, `getAssetsWithOwnershipStats`, `getDueSoonSchedules`, `createCustomSchedule`, `snoozeScheduleByDays`.
   - `src/db/repositories/expenseRepo.ts`: `getExpenseById`, `createExpenseWithAssetSync`, `updateExpenseWithScheduleRecalc`, `deleteExpenseWithScheduleRecalc`.
   - `src/db/repositories/scheduleRepo.ts`: `sqliteNotificationStore`, `syncScheduleNotificationsById`, `syncAllActiveAssetSchedules`.
-- **Services:**
+- **Services & Firebase Config:**
+  - `firebase.json`, `.firebaserc` (`inaiyakanakku-expense`), `firestore.rules`, `firestore.indexes.json`, `.env.example`, `.env.local` (gitignored): Firebase Email/Password Auth + `(default)` Firestore database + owner-scoped security rules & schema validators deployed to `inaiyakanakku-expense`.
+  - `src/services/firebaseClient.ts`: `isFirebaseConfigured`, `getFirebaseApp`, `getFirebaseAuth`, `getFirestoreDb`.
+  - `src/services/syncService.ts`: `syncNow`, `scheduleBackgroundSync`, `startSyncListeners`, `getSyncStatus`, `subscribeSyncStatus`, `signInWithEmail`, `signUpWithEmail`, `signOutFirebase`.
   - `src/services/notifications.ts`: `reconcileNotificationsForSchedule` (re-exports `computeNextDueDate`, `resolveScheduleTriggerDate`).
   - `src/services/reconcileSweep.ts`: `ensureNotificationChannelAndPermissions`, `reconcileUpcomingSchedulesSweep`, `reconcileAllActiveSchedulesSweep`.
   - `src/services/attachments.ts`: `compressAndStageReceipt`, `saveCompressedReceipt`, `deleteLocalReceiptFile`, `deleteAttachmentById`.
@@ -87,7 +94,8 @@ Defined in `src/db/client.ts`:
   - `+html.tsx`, `+not-found.tsx`: Web root & fallback route.
 - **Tests (`src/__tests__/`):**
   - `datesAndMoney.test.ts`: Month-end clamping, strict calendar date validation, local date arithmetic, integer paise INR formatting/parsing, due date/trigger resolution, and template coverage.
-  - `expenseRepo.test.ts`: In-memory `node:sqlite` integration tests for minor-unit/date validation, backdated service logs, edit/delete schedule rollback, odometer confirmation override, and snooze filtering.
+  - `expenseRepo.test.ts`: In-memory `node:sqlite` integration tests for minor-unit/date validation, backdated service logs, edit/delete schedule rollback, odometer confirmation override, snooze filtering, and `sync_outbox` enqueueing.
+  - `syncService.test.ts`: Offline queuing, online push, remote delta pull, and delete tombstone tests with mocked Firestore & NetInfo.
   - `notifications.test.ts`: Notification cancellation/rescheduling and odometer proximity non-spam checks.
   - `addExpenseScreen.test.tsx`: `@testing-library/react-native` UI flow tests for 2-tap minor-unit saving and lower-odometer confirmation alerts.
 

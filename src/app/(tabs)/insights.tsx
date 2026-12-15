@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -6,6 +6,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -16,6 +17,14 @@ import {
   exportFullBackupJson,
   pickAndRestoreBackupJson,
 } from '../../services/exportService';
+import {
+  SyncStatus,
+  signInWithEmail,
+  signOutFirebase,
+  signUpWithEmail,
+  subscribeSyncStatus,
+  syncNow,
+} from '../../services/syncService';
 import { getLocalDatePlusDays, getLocalDateStr, getLocalYearMonth } from '../../utils/dates';
 import { formatInr } from '../../utils/money';
 
@@ -36,7 +45,25 @@ export default function InsightsScreen() {
     { schedule_id: string; asset_id: string; asset_name: string; title: string; next_due_date: string | null }[]
   >([]);
   const [refreshing, setRefreshing] = useState(false);
-  const [busyAction, setBusyAction] = useState<'json' | 'csv' | 'restore' | null>(null);
+  const [busyAction, setBusyAction] = useState<'json' | 'csv' | 'restore' | 'sync' | 'auth' | null>(null);
+
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>({
+    configured: false,
+    isOnline: true,
+    isSyncing: false,
+    uid: null,
+    email: null,
+    pendingCount: 0,
+    lastSyncedAt: null,
+    lastError: null,
+  });
+  const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [isSignUpMode, setIsSignUpMode] = useState(false);
+
+  useEffect(() => {
+    return subscribeSyncStatus(setSyncStatus);
+  }, []);
 
   const loadInsights = useCallback(async () => {
     const currentYearMonth = getLocalYearMonth();
@@ -96,6 +123,56 @@ export default function InsightsScreen() {
       await loadInsights();
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function handleAuthSubmit() {
+    if (!emailInput.trim() || passwordInput.length < 6) {
+      Alert.alert('Invalid credentials', 'Enter a valid email and at least 6 characters.');
+      return;
+    }
+    setBusyAction('auth');
+    try {
+      if (isSignUpMode) {
+        await signUpWithEmail(emailInput, passwordInput);
+      } else {
+        await signInWithEmail(emailInput, passwordInput);
+      }
+      setPasswordInput('');
+      await loadInsights();
+    } catch (err) {
+      Alert.alert(
+        isSignUpMode ? 'Sign-up failed' : 'Sign-in failed',
+        err instanceof Error ? err.message : 'Unable to authenticate with Firebase.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleSyncNow() {
+    setBusyAction('sync');
+    try {
+      const res = await syncNow('manual');
+      await loadInsights();
+      if (res.status === 'offline') {
+        Alert.alert('Offline', 'Changes stay queued locally and will sync when you are online.');
+      } else if (res.status === 'error') {
+        Alert.alert('Sync error', res.error ?? 'Unable to complete cloud sync.');
+      } else if (res.status === 'synced') {
+        Alert.alert('Sync complete', `Pushed ${res.pushed} and pulled ${res.pulled} records.`);
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleSignOut() {
+    setBusyAction('auth');
+    try {
+      await signOutFirebase();
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -238,6 +315,106 @@ export default function InsightsScreen() {
         ))
       )}
 
+      <Text style={styles.sectionTitle}>Cloud Sync (Firebase)</Text>
+      <View style={styles.card}>
+        <View style={styles.syncHeaderRow}>
+          <View
+            style={[
+              styles.statusPill,
+              syncStatus.isOnline ? styles.statusOnline : styles.statusOffline,
+            ]}
+          >
+            <Text
+              style={[
+                styles.statusPillText,
+                syncStatus.isOnline ? styles.statusOnlineText : styles.statusOfflineText,
+              ]}
+            >
+              {syncStatus.isOnline ? 'Online' : 'Offline'}
+            </Text>
+          </View>
+          <Text style={styles.syncMeta}>
+            Pending changes: {syncStatus.pendingCount}
+            {syncStatus.lastSyncedAt
+              ? ` · Last synced ${syncStatus.lastSyncedAt.slice(0, 16).replace('T', ' ')}`
+              : ''}
+          </Text>
+        </View>
+
+        {!syncStatus.configured ? (
+          <Text style={styles.muted}>
+            Firebase SDK config is not set yet. Local SQLite storage works offline; add
+            EXPO_PUBLIC_FIREBASE_* keys in .env to enable cloud sync.
+          </Text>
+        ) : syncStatus.uid ? (
+          <View style={styles.backupActions}>
+            <Text style={styles.signedInText}>Signed in as {syncStatus.email ?? syncStatus.uid}</Text>
+            {syncStatus.lastError ? (
+              <Text style={styles.syncErrorText}>Last error: {syncStatus.lastError}</Text>
+            ) : null}
+            <Pressable
+              style={styles.backupBtnPrimary}
+              disabled={busyAction !== null || syncStatus.isSyncing}
+              onPress={handleSyncNow}
+            >
+              <Text style={styles.backupBtnPrimaryText}>
+                {syncStatus.isSyncing || busyAction === 'sync' ? 'Syncing...' : 'Sync Now'}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={styles.backupBtnSecondary}
+              disabled={busyAction !== null}
+              onPress={handleSignOut}
+            >
+              <Text style={styles.backupBtnSecondaryText}>Sign Out</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.backupActions}>
+            <Text style={styles.backupSub}>
+              Sign in to automatically sync your local SQLite ledger across devices whenever you
+              are online.
+            </Text>
+            <TextInput
+              style={styles.authInput}
+              value={emailInput}
+              onChangeText={setEmailInput}
+              placeholder="Email"
+              autoCapitalize="none"
+              keyboardType="email-address"
+            />
+            <TextInput
+              style={styles.authInput}
+              value={passwordInput}
+              onChangeText={setPasswordInput}
+              placeholder="Password (min 6 chars)"
+              secureTextEntry
+            />
+            <Pressable
+              style={styles.backupBtnPrimary}
+              disabled={busyAction !== null}
+              onPress={handleAuthSubmit}
+            >
+              <Text style={styles.backupBtnPrimaryText}>
+                {busyAction === 'auth'
+                  ? 'Please wait...'
+                  : isSignUpMode
+                  ? 'Create Sync Account'
+                  : 'Sign In & Sync'}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={styles.switchModeBtn}
+              onPress={() => setIsSignUpMode((prev) => !prev)}
+            >
+              <Text style={styles.switchModeText}>
+                {isSignUpMode ? 'Already have an account? Sign In' : 'New user? Create Account'}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+
       <Text style={styles.sectionTitle}>Data & Backup</Text>
       <View style={styles.card}>
         <Text style={styles.backupSub}>
@@ -329,7 +506,35 @@ const styles = StyleSheet.create({
   queueTitle: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
   queueDate: { fontSize: 12, color: '#64748B', marginTop: 2 },
   queueCta: { fontSize: 13, fontWeight: '700', color: '#0D9488' },
-  backupSub: { fontSize: 12, color: '#475569', marginBottom: 12, lineHeight: 18 },
+  syncHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+    flexWrap: 'wrap',
+  },
+  statusPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  statusOnline: { backgroundColor: '#CCFBF1' },
+  statusOffline: { backgroundColor: '#FEF3C7' },
+  statusPillText: { fontSize: 11, fontWeight: '700' },
+  statusOnlineText: { color: '#0F766E' },
+  statusOfflineText: { color: '#92400E' },
+  syncMeta: { fontSize: 11, color: '#475569', flex: 1 },
+  signedInText: { fontSize: 13, fontWeight: '600', color: '#0F172A', marginBottom: 4 },
+  syncErrorText: { fontSize: 12, color: '#991B1B', marginBottom: 4 },
+  authInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 14,
+    color: '#0F172A',
+  },
+  switchModeBtn: { alignItems: 'center', paddingVertical: 6 },
+  switchModeText: { fontSize: 12, fontWeight: '600', color: '#0D9488' },
+  backupSub: { fontSize: 12, color: '#475569', marginBottom: 8, lineHeight: 18 },
   backupActions: { gap: 8 },
   backupBtnPrimary: {
     backgroundColor: '#0F172A',

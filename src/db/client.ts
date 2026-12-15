@@ -29,7 +29,7 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
 
 async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
   const result = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version;');
-  const currentVersion = result?.user_version ?? 0;
+  let currentVersion = result?.user_version ?? 0;
 
   if (currentVersion < 1) {
     await db.execAsync(`
@@ -106,6 +106,42 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
       CREATE INDEX IF NOT EXISTS idx_schedules_due ON maintenance_schedules(is_active, next_due_date);
 
       PRAGMA user_version = 1;
+      COMMIT;
+    `);
+    currentVersion = 1;
+  }
+
+  if (currentVersion < 2) {
+    const nowIso = new Date().toISOString();
+    await db.execAsync(`
+      BEGIN TRANSACTION;
+
+      ALTER TABLE categories ADD COLUMN updated_at TEXT;
+      ALTER TABLE assets ADD COLUMN updated_at TEXT;
+      ALTER TABLE maintenance_schedules ADD COLUMN updated_at TEXT;
+      ALTER TABLE expenses ADD COLUMN updated_at TEXT;
+
+      UPDATE categories SET updated_at = '${nowIso}' WHERE updated_at IS NULL;
+      UPDATE assets SET updated_at = COALESCE(created_at, '${nowIso}') WHERE updated_at IS NULL;
+      UPDATE maintenance_schedules SET updated_at = '${nowIso}' WHERE updated_at IS NULL;
+      UPDATE expenses SET updated_at = COALESCE(created_at, '${nowIso}') WHERE updated_at IS NULL;
+
+      CREATE TABLE IF NOT EXISTS sync_outbox (
+        id TEXT PRIMARY KEY NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT NOT NULL,
+        operation TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS sync_meta (
+        key TEXT PRIMARY KEY NOT NULL,
+        value TEXT
+      );
+
+      PRAGMA user_version = 2;
       COMMIT;
     `);
   }

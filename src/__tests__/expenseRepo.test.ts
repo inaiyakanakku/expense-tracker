@@ -25,7 +25,8 @@ function createInMemorySqliteAdapter() {
       id TEXT PRIMARY KEY NOT NULL,
       name TEXT NOT NULL,
       icon TEXT,
-      is_system INTEGER NOT NULL DEFAULT 0
+      is_system INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT
     );
     CREATE TABLE assets (
       id TEXT PRIMARY KEY NOT NULL,
@@ -41,7 +42,8 @@ function createInMemorySqliteAdapter() {
       service_vendor_name TEXT,
       service_vendor_phone TEXT,
       is_archived INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      updated_at TEXT
     );
     CREATE TABLE maintenance_schedules (
       id TEXT PRIMARY KEY NOT NULL,
@@ -58,7 +60,8 @@ function createInMemorySqliteAdapter() {
       next_due_km INTEGER,
       snoozed_until TEXT,
       notification_ids_json TEXT NOT NULL DEFAULT '[]',
-      is_active INTEGER NOT NULL DEFAULT 1
+      is_active INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT
     );
     CREATE TABLE expenses (
       id TEXT PRIMARY KEY NOT NULL,
@@ -72,7 +75,8 @@ function createInMemorySqliteAdapter() {
       odometer_km INTEGER,
       merchant_name TEXT,
       notes TEXT,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      updated_at TEXT
     );
     CREATE TABLE expense_attachments (
       id TEXT PRIMARY KEY NOT NULL,
@@ -81,6 +85,19 @@ function createInMemorySqliteAdapter() {
       local_uri TEXT NOT NULL,
       mime_type TEXT NOT NULL,
       created_at TEXT NOT NULL
+    );
+    CREATE TABLE sync_outbox (
+      id TEXT PRIMARY KEY NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      operation TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT
+    );
+    CREATE TABLE sync_meta (
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT
     );
   `);
 
@@ -277,5 +294,32 @@ describe('expenseRepo & assetRepo SQLite integration', () => {
 
     const dueWhenSnoozeExpires = await getDueSoonSchedules('2099-12-31', 500, snoozeUntil);
     expect(dueWhenSnoozeExpires).toHaveLength(1);
+  });
+
+  it('enqueues upsert and delete mutations into sync_outbox inside the transaction', async () => {
+    await createExpenseWithAssetSync({
+      id: 'e-sync-1',
+      categoryId: 'cat_groceries',
+      assetId: null,
+      scheduleId: null,
+      amountMinor: 25000,
+      expenseDate: '2026-06-05',
+      expenseType: 'general',
+    });
+
+    let outboxRow = await adapter.getFirstAsync<any>(
+      `SELECT operation, entity_type, entity_id FROM sync_outbox WHERE id = 'expenses:e-sync-1'`
+    );
+    expect(outboxRow).toEqual({
+      operation: 'upsert',
+      entity_type: 'expenses',
+      entity_id: 'e-sync-1',
+    });
+
+    await deleteExpenseWithScheduleRecalc('e-sync-1');
+    outboxRow = await adapter.getFirstAsync<any>(
+      `SELECT operation FROM sync_outbox WHERE id = 'expenses:e-sync-1'`
+    );
+    expect(outboxRow.operation).toBe('delete');
   });
 });

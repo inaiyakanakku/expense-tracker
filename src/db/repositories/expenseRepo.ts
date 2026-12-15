@@ -1,7 +1,9 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { getDb } from '../client';
+import { enqueueSyncOutbox } from '../syncOutbox';
 import { computeNextDueDate } from '../../services/notifications';
 import { deleteLocalReceiptFile } from '../../services/attachments';
+import { scheduleBackgroundSync } from '../../services/syncService';
 import { ExpenseType, ScheduleKind } from '../../types/models';
 import { isValidIsoDate } from '../../utils/dates';
 import { syncScheduleNotificationsById } from './scheduleRepo';
@@ -111,16 +113,19 @@ async function recalculateScheduleFromLedger(
       ? baseKm + schedule.interval_km
       : null;
 
+  const nowIso = new Date().toISOString();
   await db.runAsync(
     `UPDATE maintenance_schedules
      SET last_completed_on = ?,
          last_odometer_km = ?,
          next_due_date = ?,
          next_due_km = ?,
-         snoozed_until = NULL
+         snoozed_until = NULL,
+         updated_at = ?
      WHERE id = ?`,
-    [effectiveDate, lastOdo, nextDueDate, nextDueKm, schedule.id]
+    [effectiveDate, lastOdo, nextDueDate, nextDueKm, nowIso, schedule.id]
   );
+  await enqueueSyncOutbox(db, 'schedules', schedule.id, 'upsert', nowIso);
 }
 
 export async function getExpenseById(
@@ -162,8 +167,8 @@ export async function createExpenseWithAssetSync(
     await db.runAsync(
       `INSERT INTO expenses (
         id, category_id, asset_id, schedule_id, amount_minor, expense_date,
-        expense_type, payment_method, odometer_km, merchant_name, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        expense_type, payment_method, odometer_km, merchant_name, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.categoryId,
@@ -177,23 +182,27 @@ export async function createExpenseWithAssetSync(
         input.merchantName ?? null,
         input.notes ?? null,
         nowIso,
+        nowIso,
       ]
     );
+    await enqueueSyncOutbox(db, 'expenses', input.id, 'upsert', nowIso);
 
     if (input.assetId && input.odometerKm != null) {
       if (input.allowLowerOdometer) {
         await db.runAsync(
-          `UPDATE assets SET current_odometer_km = ? WHERE id = ?`,
-          [input.odometerKm, input.assetId]
+          `UPDATE assets SET current_odometer_km = ?, updated_at = ? WHERE id = ?`,
+          [input.odometerKm, nowIso, input.assetId]
         );
       } else {
         await db.runAsync(
           `UPDATE assets
-           SET current_odometer_km = MAX(COALESCE(current_odometer_km, 0), ?)
+           SET current_odometer_km = MAX(COALESCE(current_odometer_km, 0), ?),
+               updated_at = ?
            WHERE id = ?`,
-          [input.odometerKm, input.assetId]
+          [input.odometerKm, nowIso, input.assetId]
         );
       }
+      await enqueueSyncOutbox(db, 'assets', input.assetId, 'upsert', nowIso);
     }
 
     if (input.scheduleId) {
@@ -243,16 +252,19 @@ export async function createExpenseWithAssetSync(
                  last_odometer_km = COALESCE(?, last_odometer_km),
                  next_due_date = ?,
                  next_due_km = ?,
-                 snoozed_until = NULL
+                 snoozed_until = NULL,
+                 updated_at = ?
              WHERE id = ?`,
             [
               input.expenseDate,
               input.odometerKm ?? null,
               updatedNextDueDate,
               updatedNextDueKm,
+              nowIso,
               schedule.id,
             ]
           );
+          await enqueueSyncOutbox(db, 'schedules', schedule.id, 'upsert', nowIso);
         }
       }
     }
@@ -273,6 +285,7 @@ export async function createExpenseWithAssetSync(
       await syncScheduleNotificationsById(s.id, { triggerOdometerAlert: true });
     }
   }
+  scheduleBackgroundSync();
 }
 
 export async function updateExpenseWithScheduleRecalc(
@@ -282,6 +295,8 @@ export async function updateExpenseWithScheduleRecalc(
   const db = await getDb();
   const affectedScheduleIds = new Set<string>();
   let previousAssetId: string | null = null;
+
+  const nowIso = new Date().toISOString();
 
   await db.withTransactionAsync(async () => {
     const existing = await db.getFirstAsync<{
@@ -308,7 +323,8 @@ export async function updateExpenseWithScheduleRecalc(
            payment_method = ?,
            odometer_km = ?,
            merchant_name = ?,
-           notes = ?
+           notes = ?,
+           updated_at = ?
        WHERE id = ?`,
       [
         input.categoryId,
@@ -321,24 +337,28 @@ export async function updateExpenseWithScheduleRecalc(
         input.odometerKm ?? null,
         input.merchantName ?? null,
         input.notes ?? null,
+        nowIso,
         input.id,
       ]
     );
+    await enqueueSyncOutbox(db, 'expenses', input.id, 'upsert', nowIso);
 
     if (input.assetId && input.odometerKm != null) {
       if (input.allowLowerOdometer) {
         await db.runAsync(
-          `UPDATE assets SET current_odometer_km = ? WHERE id = ?`,
-          [input.odometerKm, input.assetId]
+          `UPDATE assets SET current_odometer_km = ?, updated_at = ? WHERE id = ?`,
+          [input.odometerKm, nowIso, input.assetId]
         );
       } else {
         await db.runAsync(
           `UPDATE assets
-           SET current_odometer_km = MAX(COALESCE(current_odometer_km, 0), ?)
+           SET current_odometer_km = MAX(COALESCE(current_odometer_km, 0), ?),
+               updated_at = ?
            WHERE id = ?`,
-          [input.odometerKm, input.assetId]
+          [input.odometerKm, nowIso, input.assetId]
         );
       }
+      await enqueueSyncOutbox(db, 'assets', input.assetId, 'upsert', nowIso);
     }
 
     for (const scheduleId of affectedScheduleIds) {
@@ -363,6 +383,7 @@ export async function updateExpenseWithScheduleRecalc(
       }
     }
   }
+  scheduleBackgroundSync();
 }
 
 export async function deleteExpenseWithScheduleRecalc(
@@ -371,6 +392,7 @@ export async function deleteExpenseWithScheduleRecalc(
   const db = await getDb();
   let scheduleId: string | null = null;
   let attachmentUris: string[] = [];
+  const nowIso = new Date().toISOString();
 
   await db.withTransactionAsync(async () => {
     const existing = await db.getFirstAsync<{
@@ -388,6 +410,7 @@ export async function deleteExpenseWithScheduleRecalc(
     attachmentUris = attachments.map((a) => a.local_uri);
 
     await db.runAsync(`DELETE FROM expenses WHERE id = ?`, [expenseId]);
+    await enqueueSyncOutbox(db, 'expenses', expenseId, 'delete', nowIso);
 
     if (scheduleId) {
       await recalculateScheduleFromLedger(db, scheduleId);
@@ -401,4 +424,5 @@ export async function deleteExpenseWithScheduleRecalc(
   if (scheduleId) {
     await syncScheduleNotificationsById(scheduleId);
   }
+  scheduleBackgroundSync();
 }

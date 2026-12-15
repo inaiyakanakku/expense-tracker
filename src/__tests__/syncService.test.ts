@@ -1,0 +1,275 @@
+import { DatabaseSync } from 'node:sqlite';
+import NetInfo from '@react-native-community/netinfo';
+import { getDocs, setDoc } from 'firebase/firestore';
+import { getDb } from '../db/client';
+import { createExpenseWithAssetSync } from '../db/repositories/expenseRepo';
+import { getFirebaseAuth, isFirebaseConfigured } from '../services/firebaseClient';
+import { syncNow } from '../services/syncService';
+
+jest.mock('../db/client', () => ({
+  getDb: jest.fn(),
+}));
+
+jest.mock('../services/attachments', () => ({
+  deleteLocalReceiptFile: jest.fn(),
+}));
+
+jest.mock('../services/reconcileSweep', () => ({
+  reconcileAllActiveSchedulesSweep: jest.fn().mockResolvedValue(undefined),
+}));
+
+jest.mock('../services/firebaseClient', () => ({
+  isFirebaseConfigured: jest.fn(() => true),
+  getFirebaseAuth: jest.fn(() => ({
+    currentUser: { uid: 'user-1', email: 'test@example.com' },
+  })),
+  getFirestoreDb: jest.fn(() => ({})),
+}));
+
+jest.mock('firebase/firestore', () => ({
+  collection: jest.fn((_db, ...segments) => ({ path: segments.join('/') })),
+  doc: jest.fn((_db, ...segments) => ({ path: segments.join('/') })),
+  query: jest.fn((colRef) => colRef),
+  where: jest.fn(() => ({})),
+  setDoc: jest.fn().mockResolvedValue(undefined),
+  getDocs: jest.fn().mockResolvedValue({ docs: [] }),
+}));
+
+function createSyncDbAdapter() {
+  const raw = new DatabaseSync(':memory:');
+  raw.exec(`
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE categories (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      icon TEXT,
+      is_system INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT
+    );
+    CREATE TABLE assets (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      asset_type TEXT NOT NULL,
+      brand TEXT,
+      model TEXT,
+      identifier_code TEXT,
+      purchase_date TEXT,
+      purchase_price_minor INTEGER NOT NULL DEFAULT 0,
+      warranty_expires_on TEXT,
+      current_odometer_km INTEGER,
+      service_vendor_name TEXT,
+      service_vendor_phone TEXT,
+      is_archived INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT
+    );
+    CREATE TABLE maintenance_schedules (
+      id TEXT PRIMARY KEY NOT NULL,
+      asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      schedule_kind TEXT NOT NULL,
+      interval_months INTEGER,
+      interval_km INTEGER,
+      fixed_due_date TEXT,
+      lead_days INTEGER NOT NULL DEFAULT 15,
+      last_completed_on TEXT,
+      last_odometer_km INTEGER,
+      next_due_date TEXT,
+      next_due_km INTEGER,
+      snoozed_until TEXT,
+      notification_ids_json TEXT NOT NULL DEFAULT '[]',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT
+    );
+    CREATE TABLE expenses (
+      id TEXT PRIMARY KEY NOT NULL,
+      category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+      asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+      schedule_id TEXT REFERENCES maintenance_schedules(id) ON DELETE SET NULL,
+      amount_minor INTEGER NOT NULL,
+      expense_date TEXT NOT NULL,
+      expense_type TEXT NOT NULL DEFAULT 'general',
+      payment_method TEXT,
+      odometer_km INTEGER,
+      merchant_name TEXT,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT
+    );
+    CREATE TABLE expense_attachments (
+      id TEXT PRIMARY KEY NOT NULL,
+      expense_id TEXT REFERENCES expenses(id) ON DELETE CASCADE,
+      asset_id TEXT REFERENCES assets(id) ON DELETE CASCADE,
+      local_uri TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE sync_outbox (
+      id TEXT PRIMARY KEY NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      operation TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT
+    );
+    CREATE TABLE sync_meta (
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT
+    );
+  `);
+
+  return {
+    raw,
+    async execAsync(sql: string) {
+      raw.exec(sql);
+    },
+    async runAsync(sql: string, params: unknown[] = []) {
+      raw.prepare(sql).run(...(params as any[]));
+    },
+    async getFirstAsync<T>(sql: string, params: unknown[] = []): Promise<T | null> {
+      const row = raw.prepare(sql).get(...(params as any[]));
+      return (row as T | undefined) ?? null;
+    },
+    async getAllAsync<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+      return raw.prepare(sql).all(...(params as any[])) as T[];
+    },
+    async withTransactionAsync(task: () => Promise<void>) {
+      raw.exec('BEGIN');
+      try {
+        await task();
+        raw.exec('COMMIT');
+      } catch (err) {
+        raw.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+}
+
+describe('syncService offline-first to online sync', () => {
+  let adapter: ReturnType<typeof createSyncDbAdapter>;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    adapter = createSyncDbAdapter();
+    (getDb as jest.Mock).mockResolvedValue(adapter);
+    (isFirebaseConfigured as jest.Mock).mockReturnValue(true);
+    (getFirebaseAuth as jest.Mock).mockReturnValue({
+      currentUser: { uid: 'user-1', email: 'test@example.com' },
+    });
+    (NetInfo.fetch as jest.Mock).mockResolvedValue({
+      isConnected: true,
+      isInternetReachable: true,
+    });
+    (getDocs as jest.Mock).mockResolvedValue({ docs: [] });
+  });
+
+  afterEach(() => {
+    adapter.raw.close();
+  });
+
+  it('queues mutations locally when offline and pushes them when back online', async () => {
+    // 1. Offline mutation succeeds locally
+    (NetInfo.fetch as jest.Mock).mockResolvedValueOnce({
+      isConnected: false,
+      isInternetReachable: false,
+    });
+
+    await createExpenseWithAssetSync({
+      id: 'exp-offline-1',
+      categoryId: null,
+      assetId: null,
+      scheduleId: null,
+      amountMinor: 45000,
+      expenseDate: '2026-06-10',
+      expenseType: 'general',
+      notes: 'Offline lunch',
+    });
+
+    const offlineResult = await syncNow('manual');
+    expect(offlineResult.status).toBe('offline');
+    expect(setDoc).not.toHaveBeenCalled();
+
+    let pending = await adapter.getFirstAsync<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sync_outbox`
+    );
+    expect(pending?.count).toBe(1);
+
+    // 2. Device comes online -> pushes queued item and clears outbox
+    (NetInfo.fetch as jest.Mock).mockResolvedValueOnce({
+      isConnected: true,
+      isInternetReachable: true,
+    });
+
+    const onlineResult = await syncNow('network_online');
+    expect(onlineResult.status).toBe('synced');
+    expect(onlineResult.pushed).toBe(1);
+    expect(setDoc).toHaveBeenCalledWith(
+      { path: 'users/user-1/expenses/exp-offline-1' },
+      expect.objectContaining({
+        id: 'exp-offline-1',
+        amountMinor: 45000,
+        expenseDate: '2026-06-10',
+        notes: 'Offline lunch',
+        deletedAt: null,
+      }),
+      { merge: true }
+    );
+
+    pending = await adapter.getFirstAsync<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sync_outbox`
+    );
+    expect(pending?.count).toBe(0);
+  });
+
+  it('pulls remote upserts and respects remote delete tombstones without re-queuing', async () => {
+    await adapter.runAsync(
+      `INSERT INTO sync_meta (key, value) VALUES ('synced_uid', 'user-1')`
+    );
+
+    // 1st call: categories, 2nd: assets, 3rd: schedules, 4th: expenses
+    (getDocs as jest.Mock)
+      .mockResolvedValueOnce({ docs: [] })
+      .mockResolvedValueOnce({ docs: [] })
+      .mockResolvedValueOnce({ docs: [] })
+      .mockResolvedValueOnce({
+        docs: [
+          {
+            id: 'exp-remote-1',
+            data: () => ({
+              id: 'exp-remote-1',
+              categoryId: null,
+              assetId: null,
+              scheduleId: null,
+              amountMinor: 99000,
+              expenseDate: '2026-06-11',
+              expenseType: 'general',
+              notes: 'From second device',
+              createdAt: '2026-06-11T10:00:00.000Z',
+              updatedAt: '2026-06-11T10:00:00.000Z',
+              deletedAt: null,
+            }),
+          },
+        ],
+      });
+
+    const pullRes = await syncNow('manual');
+    expect(pullRes.status).toBe('synced');
+    expect(pullRes.pulled).toBe(1);
+
+    const localExpense = await adapter.getFirstAsync<any>(
+      `SELECT amount_minor, notes FROM expenses WHERE id = 'exp-remote-1'`
+    );
+    expect(localExpense).toEqual({
+      amount_minor: 99000,
+      notes: 'From second device',
+    });
+
+    // Pulled data must not be re-queued into sync_outbox
+    const pending = await adapter.getFirstAsync<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM sync_outbox`
+    );
+    expect(pending?.count).toBe(0);
+  });
+});
