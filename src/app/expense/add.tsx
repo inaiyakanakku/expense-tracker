@@ -10,9 +10,18 @@ import {
   View,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
-import { getDb } from '../../db/client';
+import {
+  ActiveAssetOption,
+  listActiveAssets,
+} from '../../db/repositories/assetRepo';
+import {
+  CategoryRecord,
+  createCategory,
+  listCategories,
+} from '../../db/repositories/categoryRepo';
 import {
   createExpenseWithAssetSync,
   deleteExpenseWithScheduleRecalc,
@@ -20,32 +29,16 @@ import {
   updateExpenseWithScheduleRecalc,
 } from '../../db/repositories/expenseRepo';
 import {
+  ActiveScheduleOption,
+  listActiveSchedules,
+} from '../../db/repositories/scheduleRepo';
+import {
   deleteAttachmentById,
   saveCompressedReceipt,
 } from '../../services/attachments';
 import { ExpenseType } from '../../types/models';
 import { getLocalDateStr, isValidIsoDate } from '../../utils/dates';
 import { parseRupeesToMinor } from '../../utils/money';
-
-interface CategoryRow {
-  id: string;
-  name: string;
-}
-
-interface AssetOption {
-  id: string;
-  name: string;
-  asset_type: string;
-  current_odometer_km: number | null;
-}
-
-interface ScheduleOption {
-  id: string;
-  asset_id: string;
-  title: string;
-  next_due_date: string | null;
-  next_due_km: number | null;
-}
 
 const ASSET_EXPENSE_TYPES: {
   key: Exclude<ExpenseType, 'general'>;
@@ -62,6 +55,7 @@ const PAYMENT_METHODS = ['UPI', 'Card', 'Cash', 'Bank'] as const;
 
 export default function AddExpenseScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     expenseId?: string;
     preselectedAssetId?: string;
@@ -72,7 +66,11 @@ export default function AddExpenseScreen() {
   const isEditing = Boolean(editingExpenseId);
 
   const [amountInput, setAmountInput] = useState('');
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('cat_groceries');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
+    params.preselectedAssetId || params.preselectedScheduleId
+      ? 'cat_service_repairs'
+      : 'cat_groceries'
+  );
   const [expenseDate, setExpenseDate] = useState(() => getLocalDateStr());
   const [paymentMethod, setPaymentMethod] = useState<string>('UPI');
 
@@ -97,9 +95,11 @@ export default function AddExpenseScreen() {
   const [removeExistingAttachment, setRemoveExistingAttachment] = useState(false);
   const [newReceiptUri, setNewReceiptUri] = useState<string | null>(null);
 
-  const [categories, setCategories] = useState<CategoryRow[]>([]);
-  const [assets, setAssets] = useState<AssetOption[]>([]);
-  const [schedules, setSchedules] = useState<ScheduleOption[]>([]);
+  const [categories, setCategories] = useState<CategoryRecord[]>([]);
+  const [assets, setAssets] = useState<ActiveAssetOption[]>([]);
+  const [schedules, setSchedules] = useState<ActiveScheduleOption[]>([]);
+  const [showNewCategoryInput, setShowNewCategoryInput] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingEdit, setIsLoadingEdit] = useState(isEditing);
 
@@ -107,17 +107,10 @@ export default function AddExpenseScreen() {
     let active = true;
     (async () => {
       try {
-        const db = await getDb();
         const [catRows, assetRows, schedRows, existing] = await Promise.all([
-          db.getAllAsync<CategoryRow>(
-            'SELECT id, name FROM categories ORDER BY is_system DESC, name ASC'
-          ),
-          db.getAllAsync<AssetOption>(
-            'SELECT id, name, asset_type, current_odometer_km FROM assets WHERE is_archived = 0 ORDER BY name ASC'
-          ),
-          db.getAllAsync<ScheduleOption>(
-            'SELECT id, asset_id, title, next_due_date, next_due_km FROM maintenance_schedules WHERE is_active = 1'
-          ),
+          listCategories(),
+          listActiveAssets(),
+          listActiveSchedules(),
           editingExpenseId ? getExpenseById(editingExpenseId) : Promise.resolve(null),
         ]);
         if (!active) return;
@@ -233,6 +226,26 @@ export default function AddExpenseScreen() {
       { text: 'Choose from Library', onPress: () => void launchLibrary() },
       { text: 'Cancel', style: 'cancel' },
     ]);
+  }
+
+  async function handleAddCustomCategory() {
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) {
+      Alert.alert('Category name', 'Enter a name for the new category.');
+      return;
+    }
+    try {
+      const created = await createCategory(trimmed);
+      setCategories((prev) => [...prev, created]);
+      setSelectedCategoryId(created.id);
+      setNewCategoryName('');
+      setShowNewCategoryInput(false);
+    } catch (err) {
+      Alert.alert(
+        'Failed to add category',
+        err instanceof Error ? err.message : 'Unable to create category.'
+      );
+    }
   }
 
   async function persistExpense(parsedOdometer: number | null, allowLowerOdometer: boolean) {
@@ -433,7 +446,27 @@ export default function AddExpenseScreen() {
               </Pressable>
             );
           })}
+          <Pressable
+            onPress={() => setShowNewCategoryInput((prev) => !prev)}
+            style={styles.chip}
+          >
+            <Text style={styles.addCatChipText}>+ Category</Text>
+          </Pressable>
         </View>
+
+        {showNewCategoryInput ? (
+          <View style={styles.newCategoryRow}>
+            <TextInput
+              style={[styles.textInput, styles.newCategoryInput]}
+              value={newCategoryName}
+              onChangeText={setNewCategoryName}
+              placeholder="New category name (e.g., Pet Care)"
+            />
+            <Pressable style={styles.newCategoryBtn} onPress={handleAddCustomCategory}>
+              <Text style={styles.newCategoryBtnText}>Add</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <Text style={styles.sectionTitle}>Link to Vehicle or Appliance (Optional)</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.horizontalList}>
@@ -583,7 +616,7 @@ export default function AddExpenseScreen() {
         </View>
       </ScrollView>
 
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
         <Pressable
           onPress={handleSave}
           disabled={isSaving || isLoadingEdit}
@@ -659,6 +692,16 @@ const styles = StyleSheet.create({
   chipAccent: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
   chipText: { fontSize: 13, fontWeight: '500', color: '#334155' },
   chipTextActive: { color: '#FFFFFF', fontWeight: '600' },
+  addCatChipText: { fontSize: 13, fontWeight: '700', color: '#0D9488' },
+  newCategoryRow: { flexDirection: 'row', gap: 8, marginBottom: 14, alignItems: 'center' },
+  newCategoryInput: { flex: 1 },
+  newCategoryBtn: {
+    backgroundColor: '#0D9488',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 10,
+  },
+  newCategoryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   assetPanel: {
     backgroundColor: '#F0FDFA',
     borderRadius: 14,

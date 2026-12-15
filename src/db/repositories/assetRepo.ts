@@ -7,6 +7,232 @@ import { scheduleBackgroundSync } from '../../services/syncService';
 import { getLocalDatePlusDays, getLocalDateStr } from '../../utils/dates';
 import { syncScheduleNotificationsById } from './scheduleRepo';
 
+export interface ActiveAssetOption {
+  id: string;
+  name: string;
+  asset_type: string;
+  current_odometer_km: number | null;
+}
+
+export interface AssetDetailRow {
+  id: string;
+  name: string;
+  asset_type: string;
+  brand: string | null;
+  model: string | null;
+  identifier_code: string | null;
+  purchase_date: string | null;
+  purchase_price_minor: number;
+  warranty_expires_on: string | null;
+  current_odometer_km: number | null;
+  service_vendor_name: string | null;
+  service_vendor_phone: string | null;
+  is_archived: number;
+}
+
+export interface AssetScheduleRow {
+  id: string;
+  title: string;
+  schedule_kind: ScheduleKind;
+  interval_months: number | null;
+  interval_km: number | null;
+  last_completed_on: string | null;
+  next_due_date: string | null;
+  next_due_km: number | null;
+  snoozed_until: string | null;
+  is_active: number;
+}
+
+export interface AssetTimelineExpenseRow {
+  id: string;
+  amount_minor: number;
+  expense_date: string;
+  expense_type: string;
+  odometer_km: number | null;
+  notes: string | null;
+  category_name: string | null;
+  attachment_uri: string | null;
+}
+
+export interface AssetDetailBundle {
+  asset: AssetDetailRow | null;
+  schedules: AssetScheduleRow[];
+  history: AssetTimelineExpenseRow[];
+}
+
+export interface UpdateAssetInput {
+  id: string;
+  name: string;
+  brand?: string | null;
+  model?: string | null;
+  identifierCode?: string | null;
+  purchaseDate?: string | null;
+  purchasePriceMinor: number;
+  warrantyExpiresOn?: string | null;
+  currentOdometerKm?: number | null;
+  serviceVendorName?: string | null;
+  serviceVendorPhone?: string | null;
+}
+
+export async function listActiveAssets(): Promise<ActiveAssetOption[]> {
+  const db = await getDb();
+  return db.getAllAsync<ActiveAssetOption>(
+    `SELECT id, name, asset_type, current_odometer_km
+     FROM assets
+     WHERE is_archived = 0
+     ORDER BY name ASC`
+  );
+}
+
+export async function getAssetDetailBundle(assetId: string): Promise<AssetDetailBundle> {
+  const db = await getDb();
+  const [assetRow, schedRows, txRows] = await Promise.all([
+    db.getFirstAsync<AssetDetailRow>(`SELECT * FROM assets WHERE id = ?`, [assetId]),
+    db.getAllAsync<AssetScheduleRow>(
+      `SELECT id, title, schedule_kind, interval_months, interval_km, last_completed_on,
+              next_due_date, next_due_km, snoozed_until, is_active
+       FROM maintenance_schedules
+       WHERE asset_id = ? AND is_active = 1
+       ORDER BY next_due_date IS NULL, next_due_date ASC`,
+      [assetId]
+    ),
+    db.getAllAsync<AssetTimelineExpenseRow>(
+      `SELECT
+         e.id,
+         e.amount_minor,
+         e.expense_date,
+         e.expense_type,
+         e.odometer_km,
+         e.notes,
+         c.name AS category_name,
+         (
+           SELECT ea.local_uri
+           FROM expense_attachments ea
+           WHERE ea.expense_id = e.id
+           ORDER BY ea.created_at DESC
+           LIMIT 1
+         ) AS attachment_uri
+       FROM expenses e
+       LEFT JOIN categories c ON c.id = e.category_id
+       WHERE e.asset_id = ?
+       ORDER BY e.expense_date DESC, e.created_at DESC`,
+      [assetId]
+    ),
+  ]);
+
+  return {
+    asset: assetRow ?? null,
+    schedules: schedRows,
+    history: txRows,
+  };
+}
+
+export async function updateAssetDetails(input: UpdateAssetInput): Promise<void> {
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error('Asset name is required.');
+  }
+  if (!Number.isInteger(input.purchasePriceMinor) || input.purchasePriceMinor < 0) {
+    throw new Error('purchasePriceMinor must be a non-negative integer.');
+  }
+
+  const db = await getDb();
+  const nowIso = new Date().toISOString();
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `UPDATE assets
+       SET name = ?,
+           brand = ?,
+           model = ?,
+           identifier_code = ?,
+           purchase_date = ?,
+           purchase_price_minor = ?,
+           warranty_expires_on = ?,
+           current_odometer_km = ?,
+           service_vendor_name = ?,
+           service_vendor_phone = ?,
+           updated_at = ?
+       WHERE id = ?`,
+      [
+        trimmedName,
+        input.brand ?? null,
+        input.model ?? null,
+        input.identifierCode ?? null,
+        input.purchaseDate ?? null,
+        input.purchasePriceMinor,
+        input.warrantyExpiresOn ?? null,
+        input.currentOdometerKm ?? null,
+        input.serviceVendorName ?? null,
+        input.serviceVendorPhone ?? null,
+        nowIso,
+        input.id,
+      ]
+    );
+    await enqueueSyncOutbox(db, 'assets', input.id, 'upsert', nowIso);
+  });
+
+  if (input.currentOdometerKm != null) {
+    const odoSchedules = await db.getAllAsync<{ id: string }>(
+      `SELECT id FROM maintenance_schedules
+       WHERE asset_id = ? AND is_active = 1 AND next_due_km IS NOT NULL`,
+      [input.id]
+    );
+    for (const s of odoSchedules) {
+      await syncScheduleNotificationsById(s.id, { triggerOdometerAlert: true });
+    }
+  }
+  scheduleBackgroundSync();
+}
+
+export async function archiveAsset(assetId: string): Promise<void> {
+  const db = await getDb();
+  const nowIso = new Date().toISOString();
+
+  const activeSchedules = await db.getAllAsync<{ id: string }>(
+    `SELECT id FROM maintenance_schedules WHERE asset_id = ? AND is_active = 1`,
+    [assetId]
+  );
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `UPDATE assets SET is_archived = 1, updated_at = ? WHERE id = ?`,
+      [nowIso, assetId]
+    );
+    await enqueueSyncOutbox(db, 'assets', assetId, 'upsert', nowIso);
+
+    await db.runAsync(
+      `UPDATE maintenance_schedules SET is_active = 0, updated_at = ? WHERE asset_id = ?`,
+      [nowIso, assetId]
+    );
+    for (const sched of activeSchedules) {
+      await enqueueSyncOutbox(db, 'schedules', sched.id, 'upsert', nowIso);
+    }
+  });
+
+  // Reconcile each schedule so OS notifications are cancelled cleanly (reconcile checks is_active / is_archived).
+  for (const sched of activeSchedules) {
+    await syncScheduleNotificationsById(sched.id);
+  }
+  scheduleBackgroundSync();
+}
+
+export async function deactivateSchedule(scheduleId: string): Promise<void> {
+  const db = await getDb();
+  const nowIso = new Date().toISOString();
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `UPDATE maintenance_schedules SET is_active = 0, updated_at = ? WHERE id = ?`,
+      [nowIso, scheduleId]
+    );
+    await enqueueSyncOutbox(db, 'schedules', scheduleId, 'upsert', nowIso);
+  });
+
+  await syncScheduleNotificationsById(scheduleId);
+  scheduleBackgroundSync();
+}
+
 export async function getMonthlySpendSummary(yearMonth: string) {
   const db = await getDb();
   return db.getFirstAsync<{

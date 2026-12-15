@@ -6,15 +6,18 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { getDb } from '../../db/client';
 import { getDueSoonSchedules, getMonthlySpendSummary } from '../../db/repositories/assetRepo';
+import { ExpenseListItem, listExpenses } from '../../db/repositories/expenseRepo';
 import { getLocalDatePlusDays, getLocalDateStr, getLocalYearMonth } from '../../utils/dates';
 import { formatInr } from '../../utils/money';
 
 type SpendFilterMode = 'all' | 'asset_only';
+
+const PAGE_SIZE = 25;
 
 interface DueSoonItem {
   schedule_id: string;
@@ -27,29 +30,21 @@ interface DueSoonItem {
   current_odometer_km: number | null;
 }
 
-interface RecentExpenseItem {
-  id: string;
-  amount_minor: number;
-  expense_date: string;
-  expense_type: string;
-  payment_method: string | null;
-  notes: string | null;
-  category_name: string | null;
-  asset_name: string | null;
-}
-
 export default function HomeDashboardScreen() {
   const router = useRouter();
   const [yearMonth, setYearMonth] = useState(() => getLocalYearMonth());
 
   const [filterMode, setFilterMode] = useState<SpendFilterMode>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [summary, setSummary] = useState({
     total_minor: 0,
     asset_minor: 0,
     general_minor: 0,
   });
   const [dueSoon, setDueSoon] = useState<DueSoonItem[]>([]);
-  const [expenses, setExpenses] = useState<RecentExpenseItem[]>([]);
+  const [expenses, setExpenses] = useState<ExpenseListItem[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadDashboard = useCallback(async () => {
@@ -58,34 +53,22 @@ export default function HomeDashboardScreen() {
     const dueCutoffDate = getLocalDatePlusDays(21);
     setYearMonth(currentYearMonth);
 
-    const db = await getDb();
     const [spendRes, dueRes, recentRows] = await Promise.all([
       getMonthlySpendSummary(currentYearMonth),
       getDueSoonSchedules(dueCutoffDate, 500, todayStr),
-      db.getAllAsync<RecentExpenseItem>(
-        `SELECT
-           e.id,
-           e.amount_minor,
-           e.expense_date,
-           e.expense_type,
-           e.payment_method,
-           e.notes,
-           c.name AS category_name,
-           a.name AS asset_name
-         FROM expenses e
-         LEFT JOIN categories c ON c.id = e.category_id
-         LEFT JOIN assets a ON a.id = e.asset_id
-         ${filterMode === 'asset_only' ? 'WHERE e.asset_id IS NOT NULL' : ''}
-         ORDER BY e.expense_date DESC, e.created_at DESC
-         LIMIT 25`,
-        []
-      ),
+      listExpenses({
+        assetOnly: filterMode === 'asset_only',
+        search: searchQuery,
+        limit: PAGE_SIZE,
+        offset: 0,
+      }),
     ]);
 
     if (spendRes) setSummary(spendRes);
     setDueSoon(dueRes);
     setExpenses(recentRows);
-  }, [filterMode]);
+    setHasMore(recentRows.length === PAGE_SIZE);
+  }, [filterMode, searchQuery]);
 
   useFocusEffect(
     useCallback(() => {
@@ -105,6 +88,23 @@ export default function HomeDashboardScreen() {
       await loadDashboard();
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function handleLoadMore() {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const nextRows = await listExpenses({
+        assetOnly: filterMode === 'asset_only',
+        search: searchQuery,
+        limit: PAGE_SIZE,
+        offset: expenses.length,
+      });
+      setExpenses((prev) => [...prev, ...nextRows]);
+      setHasMore(nextRows.length === PAGE_SIZE);
+    } finally {
+      setLoadingMore(false);
     }
   }
 
@@ -222,12 +222,38 @@ export default function HomeDashboardScreen() {
             <Text style={[styles.sectionTitle, styles.recentHeading]}>
               {filterMode === 'all' ? 'Recent Expenses' : 'Recent Asset & Service Expenses'}
             </Text>
+
+            <TextInput
+              style={styles.searchInput}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search notes, category, or asset..."
+              placeholderTextColor="#94A3B8"
+              clearButtonMode="while-editing"
+            />
           </View>
         }
         ListEmptyComponent={
           <View style={styles.emptyListBox}>
-            <Text style={styles.emptyListText}>No expenses recorded yet.</Text>
+            <Text style={styles.emptyListText}>
+              {searchQuery.trim()
+                ? 'No matching expenses found.'
+                : 'No expenses recorded yet.'}
+            </Text>
           </View>
+        }
+        ListFooterComponent={
+          hasMore ? (
+            <Pressable
+              style={styles.loadMoreBtn}
+              disabled={loadingMore}
+              onPress={handleLoadMore}
+            >
+              <Text style={styles.loadMoreText}>
+                {loadingMore ? 'Loading more...' : 'Load More Expenses'}
+              </Text>
+            </Pressable>
+          ) : undefined
         }
         renderItem={({ item }) => (
           <Pressable
@@ -302,7 +328,18 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
-  recentHeading: { marginTop: 18, marginBottom: 10 },
+  recentHeading: { marginTop: 18, marginBottom: 8 },
+  searchInput: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 13,
+    color: '#0F172A',
+    marginBottom: 10,
+  },
   linkText: { fontSize: 13, fontWeight: '600', color: '#0D9488' },
   dueStrip: { gap: 10, paddingRight: 8 },
   dueCard: {
@@ -352,6 +389,16 @@ const styles = StyleSheet.create({
   txAmount: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
   emptyListBox: { paddingVertical: 28, alignItems: 'center' },
   emptyListText: { fontSize: 13, color: '#64748B' },
+  loadMoreBtn: {
+    marginTop: 4,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  loadMoreText: { fontSize: 13, fontWeight: '600', color: '#0F172A' },
   fab: {
     position: 'absolute',
     right: 20,

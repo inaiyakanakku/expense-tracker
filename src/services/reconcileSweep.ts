@@ -10,6 +10,10 @@ import { syncScheduleNotificationsById } from '../db/repositories/scheduleRepo';
 import { getLocalDatePlusDays } from '../utils/dates';
 
 export async function ensureNotificationChannelAndPermissions(): Promise<boolean> {
+  if (Platform.OS === 'web') {
+    return false;
+  }
+
   if (Platform.OS === 'android') {
     await setNotificationChannelAsync('maintenance-reminders', {
       name: 'Service & Renewal Reminders',

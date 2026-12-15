@@ -70,12 +70,13 @@ Defined in `src/db/client.ts`:
   - `src/db/client.ts`: `getDb` (SQLite schema v1 + v2 sync migration).
   - `src/db/syncOutbox.ts`: `enqueueSyncOutbox` (transactional outbox enqueueing).
   - `src/db/seed.ts`: `SYSTEM_CATEGORIES`, `seedDefaultCategories`, `createAssetFromTemplate`.
-  - `src/db/repositories/assetRepo.ts`: `getMonthlySpendSummary`, `getAssetsWithOwnershipStats`, `getDueSoonSchedules`, `createCustomSchedule`, `snoozeScheduleByDays`.
-  - `src/db/repositories/expenseRepo.ts`: `getExpenseById`, `createExpenseWithAssetSync`, `updateExpenseWithScheduleRecalc`, `deleteExpenseWithScheduleRecalc`.
-  - `src/db/repositories/scheduleRepo.ts`: `sqliteNotificationStore`, `syncScheduleNotificationsById`, `syncAllActiveAssetSchedules`.
+  - `src/db/repositories/categoryRepo.ts`: `listCategories`, `createCategory`, `deleteCustomCategory` (all enqueue into `sync_outbox`).
+  - `src/db/repositories/assetRepo.ts`: `listActiveAssets`, `getAssetDetailBundle`, `updateAssetDetails`, `archiveAsset`, `deactivateSchedule`, `getMonthlySpendSummary`, `getAssetsWithOwnershipStats`, `getDueSoonSchedules`, `createCustomSchedule`, `snoozeScheduleByDays`.
+  - `src/db/repositories/expenseRepo.ts`: `listExpenses` (search + filter + pagination), `getMonthlyCategorySpend`, `getExpenseById`, `createExpenseWithAssetSync`, `updateExpenseWithScheduleRecalc`, `deleteExpenseWithScheduleRecalc`.
+  - `src/db/repositories/scheduleRepo.ts`: `listActiveSchedules`, `sqliteNotificationStore`, `syncScheduleNotificationsById`, `syncAllActiveAssetSchedules`.
 - **Services & Firebase Config:**
   - `firebase.json`, `.firebaserc` (`inaiyakanakku-expense`), `firestore.rules`, `firestore.indexes.json`, `.env.example`, `.env.local` (gitignored): Firebase Email/Password Auth + `(default)` Firestore database + owner-scoped security rules & schema validators deployed to `inaiyakanakku-expense`.
-  - `metro.config.js`: Adds `.wasm` to `resolver.assetExts` and `COEP: credentialless` / `COOP: same-origin` headers for `expo-sqlite` WebAssembly/SharedArrayBuffer support on web.
+  - `metro.config.js` & `app.json`: `web.output: "single"` SPA mode, `.wasm` added to `resolver.assetExts`, `COEP: credentialless` / `COOP: same-origin` headers for `expo-sqlite` WebAssembly/SharedArrayBuffer support on web, and native identifiers (`ios.bundleIdentifier` & `android.package`: `com.inaiyakanakku.expensetracker`). Notification scheduling/listeners skip `Platform.OS === 'web'` and run non-blocking after DB ready.
   - `src/services/firebaseClient.ts`: `isFirebaseConfigured`, `getFirebaseApp`, `getFirebaseAuth`, `getFirestoreDb`.
   - `src/services/syncService.ts`: `syncNow`, `scheduleBackgroundSync`, `startSyncListeners`, `getSyncStatus`, `subscribeSyncStatus`, `signInWithEmail`, `signUpWithEmail`, `signOutFirebase`.
   - `src/services/notifications.ts`: `reconcileNotificationsForSchedule` (re-exports `computeNextDueDate`, `resolveScheduleTriggerDate`).
@@ -84,24 +85,25 @@ Defined in `src/db/client.ts`:
   - `src/services/exportService.ts`: `validateBackupPayload`, `exportFullBackupJson`, `exportExpensesCsv`, `restoreBackupFromJsonString`, `pickAndRestoreBackupJson`, `exportAssetServiceReportPdf`.
 - **Screens (`src/app/`):**
   - `_layout.tsx`: Boot DB init, category seed, 90-day notification sweep, cold/warm notification deep linking to `/expense/add`, Stack routes.
-  - `(tabs)/_layout.tsx`: Tabs for `index` (`Ledger`), `assets` (`Assets`), `insights` (`Insights`).
-  - `(tabs)/index.tsx`: Monthly spend summary (`All Spend` / `Assets Only`), horizontal `Due Soon` strip, tappable recent expenses (opens edit/delete), `+ Add Expense` FAB.
+  - `(tabs)/_layout.tsx`: Tabs for `index` (`Ledger`), `assets` (`Assets`), `insights` (`Insights`), using `useSafeAreaInsets` so tab labels clear edge-to-edge system navigation bars.
+  - `(tabs)/index.tsx`: Monthly spend summary (`All Spend` / `Assets Only`), horizontal `Due Soon` strip, search bar, paginated recent expenses (`Load More`), `+ Add Expense` FAB.
   - `(tabs)/assets.tsx`: Active assets list with warranty badges, running spend, total ownership cost, next due date.
-  - `(tabs)/insights.tsx`: Repair-vs-replace watch (`>= 40%`), monthly category spend bars, 45-day reminders queue, Data & Backup actions (`Export JSON Backup`, `Export CSV Ledger`, `Restore Backup`).
-  - `expense/add.tsx`: Add, edit (`expenseId`), and delete expense modal; camera/library receipt picker & preview; asset & schedule linking; odometer guard.
-  - `asset/new.tsx`: Preset-driven asset creation with live maintenance preview and auto-calculated `warrantyExpiresOn`.
-  - `asset/[id].tsx`: Ownership metrics grid, `tel:` service contact link, `Export Service Report (PDF)`, active schedules (`Log Expense & Reset`, `Snooze 7d`, `+ Custom Schedule`), and tappable expense timeline with receipt thumbnails.
-  - `asset/schedule-new.tsx`: Custom schedule modal (`recurring_time`, `recurring_odometer`, `fixed_date`).
+  - `(tabs)/insights.tsx`: Repair-vs-replace watch (`>= 40%`), monthly category spend bars, 45-day reminders queue, Cloud Sync card (Firebase Auth + online/offline + pending count + `Sync Now`), and Data & Backup actions (`Export JSON Backup`, `Export CSV Ledger`, `Restore Backup`).
+  - `expense/add.tsx`: Add, edit (`expenseId`), and delete expense modal; defaults category to `cat_service_repairs` when opened with `preselectedAssetId` or `preselectedScheduleId`; inline `+ Category` creator; camera/library receipt picker & preview; asset & schedule linking; odometer guard; safe-area bottom action bar.
+  - `asset/new.tsx`: Preset-driven asset creation with live maintenance preview, auto-calculated `warrantyExpiresOn`, and safe-area bottom action bar.
+  - `asset/edit.tsx`: Edit asset details, warranty, odometer, and service vendor contact with safe-area bottom action bar.
+  - `asset/[id].tsx`: Ownership metrics grid, `Edit` / `Archive` actions, `tel:` service contact link, `Export Service Report (PDF)`, active schedules (`Log Expense & Reset`, `Snooze 7d`, `Remove`, `+ Custom Schedule`), tappable expense timeline with receipt thumbnails, and safe-area bottom action bar.
+  - `asset/schedule-new.tsx`: Custom schedule modal (`recurring_time`, `recurring_odometer`, `fixed_date`) with safe-area bottom action bar.
   - `+html.tsx`, `+not-found.tsx`: Web root & fallback route.
 - **Tests (`src/__tests__/`):**
   - `datesAndMoney.test.ts`: Month-end clamping, strict calendar date validation, local date arithmetic, integer paise INR formatting/parsing, due date/trigger resolution, and template coverage.
   - `expenseRepo.test.ts`: In-memory `node:sqlite` integration tests for minor-unit/date validation, backdated service logs, edit/delete schedule rollback, odometer confirmation override, snooze filtering, and `sync_outbox` enqueueing.
   - `syncService.test.ts`: Offline queuing, online push, remote delta pull, and delete tombstone tests with mocked Firestore & NetInfo.
   - `notifications.test.ts`: Notification cancellation/rescheduling and odometer proximity non-spam checks.
-  - `addExpenseScreen.test.tsx`: `@testing-library/react-native` UI flow tests for 2-tap minor-unit saving and lower-odometer confirmation alerts.
+  - `addExpenseScreen.test.tsx`: `@testing-library/react-native` UI flow tests for 2-tap minor-unit saving, inline `+ Category` creation, and lower-odometer confirmation alerts.
+  - `screens.test.tsx`: `@testing-library/react-native` UI integration tests for `HomeDashboardScreen`, `AssetsHubScreen`, `AssetDetailScreen`, and `InsightsScreen`.
 
 ---
 
 ## 6. Deferred / Future Roadmap
-- `users` table (monthly budget cap, household sharing, cloud sync) and automated merchant/SMS suggestions.
-- Direct asset edit/archive screen (currently assets are archived only at DB level).
+- Household sharing (`household_id`), monthly budget cap, cloud receipt photo storage (Firebase Storage on Blaze), and automated merchant/SMS suggestions.

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { getDb } from '../db/client';
@@ -7,15 +7,17 @@ import { seedDefaultCategories } from '../db/seed';
 import { reconcileUpcomingSchedulesSweep } from '../services/reconcileSweep';
 import { startSyncListeners, syncNow } from '../services/syncService';
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
 
 export default function RootLayout() {
   const router = useRouter();
@@ -59,14 +61,16 @@ export default function RootLayout() {
       try {
         await getDb();
         await seedDefaultCategories();
-        await reconcileUpcomingSchedulesSweep(90);
 
         if (!active) return;
         setIsReady(true);
 
-        const initialResponse = await Notifications.getLastNotificationResponseAsync();
-        if (active && initialResponse) {
-          setTimeout(() => routeFromNotificationResponse(initialResponse), 100);
+        if (Platform.OS !== 'web') {
+          reconcileUpcomingSchedulesSweep(90).catch(() => {});
+          const initialResponse = await Notifications.getLastNotificationResponseAsync();
+          if (active && initialResponse) {
+            setTimeout(() => routeFromNotificationResponse(initialResponse), 100);
+          }
         }
       } catch (err) {
         if (!active) return;
@@ -80,6 +84,7 @@ export default function RootLayout() {
   }, [routeFromNotificationResponse]);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
       routeFromNotificationResponse(response);
     });
@@ -91,7 +96,9 @@ export default function RootLayout() {
     const stopSyncListeners = startSyncListeners();
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        reconcileUpcomingSchedulesSweep(90).catch(() => {});
+        if (Platform.OS !== 'web') {
+          reconcileUpcomingSchedulesSweep(90).catch(() => {});
+        }
         void syncNow('app_active');
       }
     });
@@ -147,6 +154,13 @@ export default function RootLayout() {
         name="asset/schedule-new"
         options={{
           title: 'Add Custom Schedule',
+          presentation: 'modal',
+        }}
+      />
+      <Stack.Screen
+        name="asset/edit"
+        options={{
+          title: 'Edit Asset',
           presentation: 'modal',
         }}
       />

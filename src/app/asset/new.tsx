@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ASSET_TEMPLATES } from '../../constants/assetTemplates';
 import { createAssetFromTemplate } from '../../db/seed';
 import { addMonthsClamped, getLocalDateStr, isValidIsoDate } from '../../utils/dates';
@@ -16,6 +17,7 @@ import { parseRupeesToMinor } from '../../utils/money';
 
 export default function AddAssetScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const todayStr = useMemo(() => getLocalDateStr(), []);
 
   const [selectedType, setSelectedType] = useState<string>(ASSET_TEMPLATES[0].assetType);
@@ -261,7 +263,7 @@ export default function AddAssetScreen() {
         </View>
       </ScrollView>
 
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
         <Pressable
           style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
           disabled={saving}

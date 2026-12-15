@@ -128,6 +128,88 @@ async function recalculateScheduleFromLedger(
   await enqueueSyncOutbox(db, 'schedules', schedule.id, 'upsert', nowIso);
 }
 
+export interface ListExpensesFilters {
+  assetOnly?: boolean;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ExpenseListItem {
+  id: string;
+  amount_minor: number;
+  expense_date: string;
+  expense_type: string;
+  payment_method: string | null;
+  notes: string | null;
+  category_name: string | null;
+  asset_name: string | null;
+}
+
+export interface CategorySpendRow {
+  category_name: string | null;
+  total_minor: number;
+}
+
+export async function listExpenses(
+  filters: ListExpensesFilters = {}
+): Promise<ExpenseListItem[]> {
+  const db = await getDb();
+  const conditions: string[] = [];
+  const params: (string | number)[] = [];
+
+  if (filters.assetOnly) {
+    conditions.push('e.asset_id IS NOT NULL');
+  }
+  const trimmedSearch = filters.search?.trim();
+  if (trimmedSearch) {
+    const pattern = `%${trimmedSearch}%`;
+    conditions.push(
+      '(LOWER(COALESCE(e.notes, \'\')) LIKE LOWER(?) OR LOWER(COALESCE(c.name, \'\')) LIKE LOWER(?) OR LOWER(COALESCE(a.name, \'\')) LIKE LOWER(?))'
+    );
+    params.push(pattern, pattern, pattern);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limit = Math.max(1, Math.min(200, filters.limit ?? 25));
+  const offset = Math.max(0, filters.offset ?? 0);
+  params.push(limit, offset);
+
+  return db.getAllAsync<ExpenseListItem>(
+    `SELECT
+       e.id,
+       e.amount_minor,
+       e.expense_date,
+       e.expense_type,
+       e.payment_method,
+       e.notes,
+       c.name AS category_name,
+       a.name AS asset_name
+     FROM expenses e
+     LEFT JOIN categories c ON c.id = e.category_id
+     LEFT JOIN assets a ON a.id = e.asset_id
+     ${whereClause}
+     ORDER BY e.expense_date DESC, e.created_at DESC
+     LIMIT ? OFFSET ?`,
+    params
+  );
+}
+
+export async function getMonthlyCategorySpend(
+  yearMonth: string
+): Promise<CategorySpendRow[]> {
+  const db = await getDb();
+  return db.getAllAsync<CategorySpendRow>(
+    `SELECT c.name AS category_name, COALESCE(SUM(e.amount_minor), 0) AS total_minor
+     FROM expenses e
+     LEFT JOIN categories c ON c.id = e.category_id
+     WHERE e.expense_date LIKE ? || '%'
+     GROUP BY e.category_id, c.name
+     ORDER BY total_minor DESC`,
+    [yearMonth]
+  );
+}
+
 export async function getExpenseById(
   expenseId: string
 ): Promise<EditableExpenseRecord | null> {

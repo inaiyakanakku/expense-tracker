@@ -2,8 +2,10 @@ import React from 'react';
 import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import AddExpenseScreen from '../app/expense/add';
-import { getDb } from '../db/client';
+import { listActiveAssets } from '../db/repositories/assetRepo';
+import { createCategory, listCategories } from '../db/repositories/categoryRepo';
 import { createExpenseWithAssetSync } from '../db/repositories/expenseRepo';
+import { listActiveSchedules } from '../db/repositories/scheduleRepo';
 
 const mockBack = jest.fn();
 
@@ -13,8 +15,21 @@ jest.mock('expo-router', () => ({
   useLocalSearchParams: () => ({}),
 }));
 
-jest.mock('../db/client', () => ({
-  getDb: jest.fn(),
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
+
+jest.mock('../db/repositories/categoryRepo', () => ({
+  listCategories: jest.fn(),
+  createCategory: jest.fn(),
+}));
+
+jest.mock('../db/repositories/assetRepo', () => ({
+  listActiveAssets: jest.fn(),
+}));
+
+jest.mock('../db/repositories/scheduleRepo', () => ({
+  listActiveSchedules: jest.fn(),
 }));
 
 jest.mock('../db/repositories/expenseRepo', () => ({
@@ -32,23 +47,19 @@ jest.mock('../services/attachments', () => ({
 describe('AddExpenseScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    (getDb as jest.Mock).mockResolvedValue({
-      getAllAsync: jest
-        .fn()
-        .mockResolvedValueOnce([
-          { id: 'cat_groceries', name: 'Groceries' },
-          { id: 'cat_fuel', name: 'Fuel' },
-        ])
-        .mockResolvedValueOnce([
-          {
-            id: 'a1',
-            name: 'Activa 6G',
-            asset_type: 'vehicle_2w',
-            current_odometer_km: 14000,
-          },
-        ])
-        .mockResolvedValueOnce([]),
-    });
+    (listCategories as jest.Mock).mockResolvedValue([
+      { id: 'cat_groceries', name: 'Groceries', icon: 'shopping-cart', is_system: 1 },
+      { id: 'cat_fuel', name: 'Fuel', icon: 'fuel', is_system: 1 },
+    ]);
+    (listActiveAssets as jest.Mock).mockResolvedValue([
+      {
+        id: 'a1',
+        name: 'Activa 6G',
+        asset_type: 'vehicle_2w',
+        current_odometer_km: 14000,
+      },
+    ]);
+    (listActiveSchedules as jest.Mock).mockResolvedValue([]);
   });
 
   it('saves a general expense in minor units (paise) in 2 taps', async () => {
@@ -72,6 +83,33 @@ describe('AddExpenseScreen', () => {
       );
     });
     expect(mockBack).toHaveBeenCalled();
+  });
+
+  it('allows creating a custom category inline', async () => {
+    (createCategory as jest.Mock).mockResolvedValue({
+      id: 'cat_pet',
+      name: 'Pet Care',
+      icon: 'tag',
+      is_system: 0,
+    });
+
+    await render(<AddExpenseScreen />);
+
+    await waitFor(() => {
+      expect(screen.getByText('+ Category')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByText('+ Category'));
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('New category name (e.g., Pet Care)'),
+      'Pet Care'
+    );
+    await fireEvent.press(screen.getByText('Add'));
+
+    await waitFor(() => {
+      expect(createCategory).toHaveBeenCalledWith('Pet Care');
+      expect(screen.getByText('Pet Care')).toBeTruthy();
+    });
   });
 
   it('shows a soft warning alert for lower odometer readings and persists on confirmation', async () => {

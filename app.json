@@ -9,12 +9,14 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "com.inaiyakanakku.expensetracker",
       "infoPlist": {
         "NSCameraUsageDescription": "Capture photos of service invoices, fuel bills, and purchase receipts.",
         "NSPhotoLibraryUsageDescription": "Attach existing bill or warranty photos from your library."
       }
     },
     "android": {
+      "package": "com.inaiyakanakku.expensetracker",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -31,7 +33,7 @@
     },
     "web": {
       "bundler": "metro",
-      "output": "server",
+      "output": "single",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [

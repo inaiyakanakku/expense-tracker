@@ -23,6 +23,26 @@ interface ScheduleJoinRow {
   current_odometer_km: number | null;
   snoozed_until: string | null;
   is_active: number;
+  is_archived: number;
+}
+
+export interface ActiveScheduleOption {
+  id: string;
+  asset_id: string;
+  title: string;
+  next_due_date: string | null;
+  next_due_km: number | null;
+}
+
+export async function listActiveSchedules(): Promise<ActiveScheduleOption[]> {
+  const db = await getDb();
+  return db.getAllAsync<ActiveScheduleOption>(
+    `SELECT ms.id, ms.asset_id, ms.title, ms.next_due_date, ms.next_due_km
+     FROM maintenance_schedules ms
+     JOIN assets a ON a.id = ms.asset_id
+     WHERE ms.is_active = 1 AND a.is_archived = 0
+     ORDER BY ms.next_due_date IS NULL, ms.next_due_date ASC`
+  );
 }
 
 export const sqliteNotificationStore: NotificationStore = {
@@ -64,10 +84,10 @@ export async function syncScheduleNotificationsById(
 ): Promise<void> {
   const db = await getDb();
   const row = await db.getFirstAsync<ScheduleJoinRow>(
-    `SELECT s.*, a.name AS asset_name, a.current_odometer_km
+    `SELECT s.*, a.name AS asset_name, a.current_odometer_km, a.is_archived
      FROM maintenance_schedules s
      JOIN assets a ON a.id = s.asset_id
-     WHERE s.id = ? AND a.is_archived = 0`,
+     WHERE s.id = ?`,
     [scheduleId]
   );
   if (!row) return;
@@ -89,7 +109,7 @@ export async function syncScheduleNotificationsById(
       nextDueKm: row.next_due_km,
       currentOdometerKm: row.current_odometer_km,
       snoozedUntil: row.snoozed_until,
-      isActive: Boolean(row.is_active),
+      isActive: Boolean(row.is_active) && !Boolean(row.is_archived),
     },
     sqliteNotificationStore,
     options

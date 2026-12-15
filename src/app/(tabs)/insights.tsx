@@ -10,8 +10,8 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { getDb } from '../../db/client';
 import { getAssetsWithOwnershipStats, getDueSoonSchedules } from '../../db/repositories/assetRepo';
+import { CategorySpendRow, getMonthlyCategorySpend } from '../../db/repositories/expenseRepo';
 import {
   exportExpensesCsv,
   exportFullBackupJson,
@@ -27,11 +27,6 @@ import {
 } from '../../services/syncService';
 import { getLocalDatePlusDays, getLocalDateStr, getLocalYearMonth } from '../../utils/dates';
 import { formatInr } from '../../utils/money';
-
-interface CategorySpendRow {
-  category_name: string | null;
-  total_minor: number;
-}
 
 export default function InsightsScreen() {
   const router = useRouter();
@@ -71,18 +66,8 @@ export default function InsightsScreen() {
     const horizonDate = getLocalDatePlusDays(45);
     setYearMonth(currentYearMonth);
 
-    const db = await getDb();
-
     const [catBreakdown, assetsStats, upcomingRows] = await Promise.all([
-      db.getAllAsync<CategorySpendRow>(
-        `SELECT c.name AS category_name, COALESCE(SUM(e.amount_minor), 0) AS total_minor
-         FROM expenses e
-         LEFT JOIN categories c ON c.id = e.category_id
-         WHERE e.expense_date LIKE ? || '%'
-         GROUP BY e.category_id, c.name
-         ORDER BY total_minor DESC`,
-        [currentYearMonth]
-      ),
+      getMonthlyCategorySpend(currentYearMonth),
       getAssetsWithOwnershipStats(),
       getDueSoonSchedules(horizonDate, 500, todayStr),
     ]);

@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createCustomSchedule } from '../../db/repositories/assetRepo';
 import { ScheduleKind } from '../../types/models';
 import { getLocalDateStr, isValidIsoDate } from '../../utils/dates';
@@ -21,6 +22,7 @@ const SCHEDULE_KINDS: { key: ScheduleKind; label: string }[] = [
 
 export default function NewCustomScheduleScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     assetId?: string;
     assetName?: string;
@@ -211,7 +213,7 @@ export default function NewCustomScheduleScreen() {
         />
       </ScrollView>
 
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
         <Pressable
           style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
           disabled={saving}

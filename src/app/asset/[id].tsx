@@ -10,99 +10,35 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { getDb } from '../../db/client';
-import { snoozeScheduleByDays } from '../../db/repositories/assetRepo';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  AssetDetailRow,
+  AssetScheduleRow,
+  AssetTimelineExpenseRow,
+  archiveAsset,
+  deactivateSchedule,
+  getAssetDetailBundle,
+  snoozeScheduleByDays,
+} from '../../db/repositories/assetRepo';
 import { exportAssetServiceReportPdf } from '../../services/exportService';
 import { formatInr } from '../../utils/money';
 
-interface AssetDetailRow {
-  id: string;
-  name: string;
-  asset_type: string;
-  brand: string | null;
-  model: string | null;
-  identifier_code: string | null;
-  purchase_date: string | null;
-  purchase_price_minor: number;
-  warranty_expires_on: string | null;
-  current_odometer_km: number | null;
-  service_vendor_name: string | null;
-  service_vendor_phone: string | null;
-}
-
-interface ScheduleRow {
-  id: string;
-  title: string;
-  interval_months: number | null;
-  interval_km: number | null;
-  last_completed_on: string | null;
-  next_due_date: string | null;
-  next_due_km: number | null;
-  snoozed_until: string | null;
-  is_active: number;
-}
-
-interface TimelineExpenseRow {
-  id: string;
-  amount_minor: number;
-  expense_date: string;
-  expense_type: string;
-  odometer_km: number | null;
-  notes: string | null;
-  category_name: string | null;
-  attachment_uri: string | null;
-}
-
 export default function AssetDetailScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const [asset, setAsset] = useState<AssetDetailRow | null>(null);
-  const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
-  const [history, setHistory] = useState<TimelineExpenseRow[]>([]);
+  const [schedules, setSchedules] = useState<AssetScheduleRow[]>([]);
+  const [history, setHistory] = useState<AssetTimelineExpenseRow[]>([]);
   const [exportingPdf, setExportingPdf] = useState(false);
 
   const loadDetail = useCallback(async () => {
     if (!id) return;
-    const db = await getDb();
-
-    const [assetRow, schedRows, txRows] = await Promise.all([
-      db.getFirstAsync<AssetDetailRow>('SELECT * FROM assets WHERE id = ?', [id]),
-      db.getAllAsync<ScheduleRow>(
-        `SELECT id, title, interval_months, interval_km, last_completed_on,
-                next_due_date, next_due_km, snoozed_until, is_active
-         FROM maintenance_schedules
-         WHERE asset_id = ? AND is_active = 1
-         ORDER BY next_due_date IS NULL, next_due_date ASC`,
-        [id]
-      ),
-      db.getAllAsync<TimelineExpenseRow>(
-        `SELECT
-           e.id,
-           e.amount_minor,
-           e.expense_date,
-           e.expense_type,
-           e.odometer_km,
-           e.notes,
-           c.name AS category_name,
-           (
-             SELECT ea.local_uri
-             FROM expense_attachments ea
-             WHERE ea.expense_id = e.id
-             ORDER BY ea.created_at DESC
-             LIMIT 1
-           ) AS attachment_uri
-         FROM expenses e
-         LEFT JOIN categories c ON c.id = e.category_id
-         WHERE e.asset_id = ?
-         ORDER BY e.expense_date DESC, e.created_at DESC`,
-        [id]
-      ),
-    ]);
-
-    setAsset(assetRow ?? null);
-    setSchedules(schedRows);
-    setHistory(txRows);
+    const bundle = await getAssetDetailBundle(id);
+    setAsset(bundle.asset);
+    setSchedules(bundle.schedules);
+    setHistory(bundle.history);
   }, [id]);
 
   useFocusEffect(
@@ -121,6 +57,57 @@ export default function AssetDetailScreen() {
         err instanceof Error ? err.message : 'Unable to snooze schedule.'
       );
     }
+  }
+
+  function handleRemoveSchedule(schedule: AssetScheduleRow) {
+    Alert.alert(
+      'Remove Schedule',
+      `Deactivate "${schedule.title}" reminder for this asset?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deactivateSchedule(schedule.id);
+              await loadDetail();
+            } catch (err) {
+              Alert.alert(
+                'Remove failed',
+                err instanceof Error ? err.message : 'Unable to remove schedule.'
+              );
+            }
+          },
+        },
+      ]
+    );
+  }
+
+  function handleArchiveAsset() {
+    if (!asset) return;
+    Alert.alert(
+      'Archive Asset',
+      `Archive "${asset.name}"? Its expense history stays in your ledger, and its reminders will stop.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Archive',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await archiveAsset(asset.id);
+              router.back();
+            } catch (err) {
+              Alert.alert(
+                'Archive failed',
+                err instanceof Error ? err.message : 'Unable to archive asset.'
+              );
+            }
+          },
+        },
+      ]
+    );
   }
 
   async function handleExportPdf() {
@@ -153,11 +140,31 @@ export default function AssetDetailScreen() {
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.heroCard}>
-          <Text style={styles.assetName}>{asset.name}</Text>
-          <Text style={styles.metaSub}>
-            {[asset.brand, asset.model, asset.identifier_code].filter(Boolean).join(' · ') ||
-              asset.asset_type.replace('_', ' ')}
-          </Text>
+          <View style={styles.heroHeaderRow}>
+            <View style={styles.heroTitleCol}>
+              <Text style={styles.assetName}>{asset.name}</Text>
+              <Text style={styles.metaSub}>
+                {[asset.brand, asset.model, asset.identifier_code].filter(Boolean).join(' · ') ||
+                  asset.asset_type.replace('_', ' ')}
+              </Text>
+            </View>
+            <View style={styles.heroActionGroup}>
+              <Pressable
+                style={styles.heroMiniBtn}
+                onPress={() =>
+                  router.push({ pathname: '/asset/edit', params: { id: asset.id } })
+                }
+              >
+                <Text style={styles.heroMiniBtnText}>Edit</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.heroMiniBtn, styles.heroArchiveBtn]}
+                onPress={handleArchiveAsset}
+              >
+                <Text style={styles.heroArchiveText}>Archive</Text>
+              </Pressable>
+            </View>
+          </View>
 
           <View style={styles.statsGrid}>
             <View style={styles.statCell}>
@@ -257,6 +264,12 @@ export default function AssetDetailScreen() {
                 <Pressable style={styles.snoozeBtn} onPress={() => handleSnoozeSchedule(sched.id)}>
                   <Text style={styles.snoozeBtnText}>Snooze 7d</Text>
                 </Pressable>
+                <Pressable
+                  style={styles.removeBtn}
+                  onPress={() => handleRemoveSchedule(sched)}
+                >
+                  <Text style={styles.removeBtnText}>Remove</Text>
+                </Pressable>
               </View>
             </View>
           ))
@@ -304,7 +317,7 @@ export default function AssetDetailScreen() {
         )}
       </ScrollView>
 
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
         <Pressable
           style={styles.primaryFab}
           onPress={() =>
@@ -332,6 +345,23 @@ const styles = StyleSheet.create({
     padding: 18,
     marginBottom: 18,
   },
+  heroHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  heroTitleCol: { flex: 1 },
+  heroActionGroup: { flexDirection: 'row', gap: 6 },
+  heroMiniBtn: {
+    backgroundColor: '#1E293B',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  heroMiniBtnText: { color: '#E2E8F0', fontSize: 11, fontWeight: '700' },
+  heroArchiveBtn: { backgroundColor: '#3F1D24' },
+  heroArchiveText: { color: '#FECACA', fontSize: 11, fontWeight: '700' },
   assetName: { fontSize: 22, fontWeight: '700', color: '#FFFFFF' },
   metaSub: { fontSize: 12, color: '#94A3B8', marginTop: 4, marginBottom: 14 },
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
@@ -402,6 +432,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   snoozeBtnText: { color: '#334155', fontSize: 12, fontWeight: '600' },
+  removeBtn: {
+    backgroundColor: '#FEF2F2',
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: 9,
+    justifyContent: 'center',
+  },
+  removeBtnText: { color: '#991B1B', fontSize: 12, fontWeight: '600' },
   emptyBox: {
     backgroundColor: '#FFFFFF',
     borderRadius: 12,

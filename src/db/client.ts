@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as SQLite from 'expo-sqlite';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
@@ -9,10 +10,14 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
 
   dbInitPromise = (async () => {
     const db = await SQLite.openDatabaseAsync('asset_expense_ledger.db');
-    await db.execAsync(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA foreign_keys = ON;
-    `);
+    await db.execAsync(
+      Platform.OS === 'web'
+        ? 'PRAGMA foreign_keys = ON;'
+        : `
+          PRAGMA journal_mode = WAL;
+          PRAGMA foreign_keys = ON;
+        `
+    );
 
     await runMigrations(db);
     dbInstance = db;
