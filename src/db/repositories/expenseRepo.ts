@@ -1,0 +1,404 @@
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { getDb } from '../client';
+import { computeNextDueDate } from '../../services/notifications';
+import { deleteLocalReceiptFile } from '../../services/attachments';
+import { ExpenseType, ScheduleKind } from '../../types/models';
+import { isValidIsoDate } from '../../utils/dates';
+import { syncScheduleNotificationsById } from './scheduleRepo';
+
+export interface SaveExpenseInput {
+  id: string;
+  categoryId: string | null;
+  assetId: string | null;
+  scheduleId: string | null;
+  amountMinor: number;
+  expenseDate: string;
+  expenseType: ExpenseType;
+  paymentMethod?: string | null;
+  odometerKm?: number | null;
+  merchantName?: string | null;
+  notes?: string | null;
+  allowLowerOdometer?: boolean;
+}
+
+export interface EditableExpenseRecord {
+  id: string;
+  category_id: string | null;
+  asset_id: string | null;
+  schedule_id: string | null;
+  amount_minor: number;
+  expense_date: string;
+  expense_type: ExpenseType;
+  payment_method: string | null;
+  odometer_km: number | null;
+  merchant_name: string | null;
+  notes: string | null;
+  attachment_id: string | null;
+  attachment_uri: string | null;
+}
+
+interface ScheduleRecalcRow {
+  id: string;
+  asset_id: string;
+  asset_name: string;
+  purchase_date: string | null;
+  current_odometer_km: number | null;
+  title: string;
+  schedule_kind: ScheduleKind;
+  interval_months: number | null;
+  interval_km: number | null;
+  fixed_due_date: string | null;
+  lead_days: number;
+  last_completed_on: string | null;
+  next_due_date: string | null;
+  is_active: number;
+}
+
+async function recalculateScheduleFromLedger(
+  db: SQLiteDatabase,
+  scheduleId: string
+): Promise<void> {
+  const schedule = await db.getFirstAsync<ScheduleRecalcRow>(
+    `SELECT s.id, s.asset_id, a.name AS asset_name, a.purchase_date, a.current_odometer_km,
+            s.title, s.schedule_kind, s.interval_months, s.interval_km, s.fixed_due_date,
+            s.lead_days, s.last_completed_on, s.next_due_date, s.is_active
+     FROM maintenance_schedules s
+     JOIN assets a ON a.id = s.asset_id
+     WHERE s.id = ?`,
+    [scheduleId]
+  );
+
+  if (!schedule) return;
+
+  const latestLinked = await db.getFirstAsync<{
+    expense_date: string;
+    odometer_km: number | null;
+  }>(
+    `SELECT expense_date, odometer_km
+     FROM expenses
+     WHERE schedule_id = ?
+     ORDER BY expense_date DESC, created_at DESC
+     LIMIT 1`,
+    [scheduleId]
+  );
+
+  const effectiveDate =
+    latestLinked?.expense_date ??
+    (schedule.schedule_kind === 'fixed_date' ? null : schedule.purchase_date);
+
+  const nextDueDate = computeNextDueDate(
+    {
+      id: schedule.id,
+      assetId: schedule.asset_id,
+      assetName: schedule.asset_name,
+      title: schedule.title,
+      scheduleKind: schedule.schedule_kind,
+      intervalMonths: schedule.interval_months,
+      intervalKm: schedule.interval_km,
+      fixedDueDate: schedule.fixed_due_date,
+      leadDays: schedule.lead_days,
+      lastCompletedOn: effectiveDate,
+      nextDueDate: schedule.schedule_kind === 'fixed_date' ? schedule.fixed_due_date : null,
+      isActive: Boolean(schedule.is_active),
+    },
+    effectiveDate
+  );
+
+  const lastOdo = latestLinked?.odometer_km ?? null;
+  const baseKm = lastOdo ?? schedule.current_odometer_km ?? null;
+  const nextDueKm =
+    schedule.interval_km != null && baseKm != null
+      ? baseKm + schedule.interval_km
+      : null;
+
+  await db.runAsync(
+    `UPDATE maintenance_schedules
+     SET last_completed_on = ?,
+         last_odometer_km = ?,
+         next_due_date = ?,
+         next_due_km = ?,
+         snoozed_until = NULL
+     WHERE id = ?`,
+    [effectiveDate, lastOdo, nextDueDate, nextDueKm, schedule.id]
+  );
+}
+
+export async function getExpenseById(
+  expenseId: string
+): Promise<EditableExpenseRecord | null> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<EditableExpenseRecord>(
+    `SELECT e.id, e.category_id, e.asset_id, e.schedule_id, e.amount_minor,
+            e.expense_date, e.expense_type, e.payment_method, e.odometer_km,
+            e.merchant_name, e.notes,
+            ea.id AS attachment_id, ea.local_uri AS attachment_uri
+     FROM expenses e
+     LEFT JOIN expense_attachments ea ON ea.expense_id = e.id
+     WHERE e.id = ?
+     ORDER BY ea.created_at DESC
+     LIMIT 1`,
+    [expenseId]
+  );
+  return row ?? null;
+}
+
+function validateExpenseInput(input: SaveExpenseInput): void {
+  if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) {
+    throw new Error('amountMinor must be a positive integer (paise).');
+  }
+  if (!isValidIsoDate(input.expenseDate)) {
+    throw new Error('expenseDate must be a valid local YYYY-MM-DD calendar date.');
+  }
+}
+
+export async function createExpenseWithAssetSync(
+  input: SaveExpenseInput
+): Promise<void> {
+  validateExpenseInput(input);
+  const db = await getDb();
+  const nowIso = new Date().toISOString();
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO expenses (
+        id, category_id, asset_id, schedule_id, amount_minor, expense_date,
+        expense_type, payment_method, odometer_km, merchant_name, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        input.id,
+        input.categoryId,
+        input.assetId,
+        input.scheduleId,
+        input.amountMinor,
+        input.expenseDate,
+        input.expenseType,
+        input.paymentMethod ?? null,
+        input.odometerKm ?? null,
+        input.merchantName ?? null,
+        input.notes ?? null,
+        nowIso,
+      ]
+    );
+
+    if (input.assetId && input.odometerKm != null) {
+      if (input.allowLowerOdometer) {
+        await db.runAsync(
+          `UPDATE assets SET current_odometer_km = ? WHERE id = ?`,
+          [input.odometerKm, input.assetId]
+        );
+      } else {
+        await db.runAsync(
+          `UPDATE assets
+           SET current_odometer_km = MAX(COALESCE(current_odometer_km, 0), ?)
+           WHERE id = ?`,
+          [input.odometerKm, input.assetId]
+        );
+      }
+    }
+
+    if (input.scheduleId) {
+      const schedule = await db.getFirstAsync<ScheduleRecalcRow>(
+        `SELECT s.id, s.asset_id, a.name AS asset_name, a.purchase_date, a.current_odometer_km,
+                s.title, s.schedule_kind, s.interval_months, s.interval_km, s.fixed_due_date,
+                s.lead_days, s.last_completed_on, s.next_due_date, s.is_active
+         FROM maintenance_schedules s
+         JOIN assets a ON a.id = s.asset_id
+         WHERE s.id = ?`,
+        [input.scheduleId]
+      );
+
+      if (schedule) {
+        const isNewerOrFirst =
+          !schedule.last_completed_on ||
+          input.expenseDate >= schedule.last_completed_on;
+
+        if (isNewerOrFirst) {
+          const updatedNextDueDate = computeNextDueDate(
+            {
+              id: schedule.id,
+              assetId: schedule.asset_id,
+              assetName: schedule.asset_name,
+              title: schedule.title,
+              scheduleKind: schedule.schedule_kind,
+              intervalMonths: schedule.interval_months,
+              intervalKm: schedule.interval_km,
+              fixedDueDate: schedule.fixed_due_date,
+              leadDays: schedule.lead_days,
+              lastCompletedOn: input.expenseDate,
+              nextDueDate: schedule.next_due_date,
+              isActive: Boolean(schedule.is_active),
+            },
+            input.expenseDate
+          );
+
+          const baseKm = input.odometerKm ?? schedule.current_odometer_km ?? null;
+          const updatedNextDueKm =
+            schedule.interval_km != null && baseKm != null
+              ? baseKm + schedule.interval_km
+              : null;
+
+          await db.runAsync(
+            `UPDATE maintenance_schedules
+             SET last_completed_on = ?,
+                 last_odometer_km = COALESCE(?, last_odometer_km),
+                 next_due_date = ?,
+                 next_due_km = ?,
+                 snoozed_until = NULL
+             WHERE id = ?`,
+            [
+              input.expenseDate,
+              input.odometerKm ?? null,
+              updatedNextDueDate,
+              updatedNextDueKm,
+              schedule.id,
+            ]
+          );
+        }
+      }
+    }
+  });
+
+  if (input.scheduleId) {
+    await syncScheduleNotificationsById(input.scheduleId, {
+      triggerOdometerAlert: true,
+    });
+  } else if (input.assetId && input.odometerKm != null) {
+    // Odometer updates on fuel/repairs may push an odometer-tracked schedule within 500 km.
+    const assetSchedules = await db.getAllAsync<{ id: string }>(
+      `SELECT id FROM maintenance_schedules
+       WHERE asset_id = ? AND is_active = 1 AND next_due_km IS NOT NULL`,
+      [input.assetId]
+    );
+    for (const s of assetSchedules) {
+      await syncScheduleNotificationsById(s.id, { triggerOdometerAlert: true });
+    }
+  }
+}
+
+export async function updateExpenseWithScheduleRecalc(
+  input: SaveExpenseInput
+): Promise<void> {
+  validateExpenseInput(input);
+  const db = await getDb();
+  const affectedScheduleIds = new Set<string>();
+  let previousAssetId: string | null = null;
+
+  await db.withTransactionAsync(async () => {
+    const existing = await db.getFirstAsync<{
+      asset_id: string | null;
+      schedule_id: string | null;
+    }>(`SELECT asset_id, schedule_id FROM expenses WHERE id = ?`, [input.id]);
+
+    if (!existing) {
+      throw new Error('Expense record not found.');
+    }
+
+    previousAssetId = existing.asset_id;
+    if (existing.schedule_id) affectedScheduleIds.add(existing.schedule_id);
+    if (input.scheduleId) affectedScheduleIds.add(input.scheduleId);
+
+    await db.runAsync(
+      `UPDATE expenses
+       SET category_id = ?,
+           asset_id = ?,
+           schedule_id = ?,
+           amount_minor = ?,
+           expense_date = ?,
+           expense_type = ?,
+           payment_method = ?,
+           odometer_km = ?,
+           merchant_name = ?,
+           notes = ?
+       WHERE id = ?`,
+      [
+        input.categoryId,
+        input.assetId,
+        input.scheduleId,
+        input.amountMinor,
+        input.expenseDate,
+        input.expenseType,
+        input.paymentMethod ?? null,
+        input.odometerKm ?? null,
+        input.merchantName ?? null,
+        input.notes ?? null,
+        input.id,
+      ]
+    );
+
+    if (input.assetId && input.odometerKm != null) {
+      if (input.allowLowerOdometer) {
+        await db.runAsync(
+          `UPDATE assets SET current_odometer_km = ? WHERE id = ?`,
+          [input.odometerKm, input.assetId]
+        );
+      } else {
+        await db.runAsync(
+          `UPDATE assets
+           SET current_odometer_km = MAX(COALESCE(current_odometer_km, 0), ?)
+           WHERE id = ?`,
+          [input.odometerKm, input.assetId]
+        );
+      }
+    }
+
+    for (const scheduleId of affectedScheduleIds) {
+      await recalculateScheduleFromLedger(db, scheduleId);
+    }
+  });
+
+  for (const scheduleId of affectedScheduleIds) {
+    await syncScheduleNotificationsById(scheduleId, { triggerOdometerAlert: true });
+  }
+
+  const assetToSync = input.assetId ?? previousAssetId;
+  if (assetToSync && input.odometerKm != null) {
+    const odoSchedules = await db.getAllAsync<{ id: string }>(
+      `SELECT id FROM maintenance_schedules
+       WHERE asset_id = ? AND is_active = 1 AND next_due_km IS NOT NULL`,
+      [assetToSync]
+    );
+    for (const s of odoSchedules) {
+      if (!affectedScheduleIds.has(s.id)) {
+        await syncScheduleNotificationsById(s.id, { triggerOdometerAlert: true });
+      }
+    }
+  }
+}
+
+export async function deleteExpenseWithScheduleRecalc(
+  expenseId: string
+): Promise<void> {
+  const db = await getDb();
+  let scheduleId: string | null = null;
+  let attachmentUris: string[] = [];
+
+  await db.withTransactionAsync(async () => {
+    const existing = await db.getFirstAsync<{
+      id: string;
+      schedule_id: string | null;
+    }>(`SELECT id, schedule_id FROM expenses WHERE id = ?`, [expenseId]);
+
+    if (!existing) return;
+    scheduleId = existing.schedule_id;
+
+    const attachments = await db.getAllAsync<{ local_uri: string }>(
+      `SELECT local_uri FROM expense_attachments WHERE expense_id = ?`,
+      [expenseId]
+    );
+    attachmentUris = attachments.map((a) => a.local_uri);
+
+    await db.runAsync(`DELETE FROM expenses WHERE id = ?`, [expenseId]);
+
+    if (scheduleId) {
+      await recalculateScheduleFromLedger(db, scheduleId);
+    }
+  });
+
+  for (const uri of attachmentUris) {
+    deleteLocalReceiptFile(uri);
+  }
+
+  if (scheduleId) {
+    await syncScheduleNotificationsById(scheduleId);
+  }
+}

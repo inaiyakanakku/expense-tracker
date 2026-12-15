@@ -1,0 +1,112 @@
+import * as SQLite from 'expo-sqlite';
+
+let dbInstance: SQLite.SQLiteDatabase | null = null;
+let dbInitPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+export async function getDb(): Promise<SQLite.SQLiteDatabase> {
+  if (dbInstance) return dbInstance;
+  if (dbInitPromise) return dbInitPromise;
+
+  dbInitPromise = (async () => {
+    const db = await SQLite.openDatabaseAsync('asset_expense_ledger.db');
+    await db.execAsync(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+    `);
+
+    await runMigrations(db);
+    dbInstance = db;
+    return db;
+  })();
+
+  try {
+    return await dbInitPromise;
+  } catch (error) {
+    dbInitPromise = null;
+    throw error;
+  }
+}
+
+async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
+  const result = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version;');
+  const currentVersion = result?.user_version ?? 0;
+
+  if (currentVersion < 1) {
+    await db.execAsync(`
+      BEGIN TRANSACTION;
+
+      CREATE TABLE IF NOT EXISTS categories (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        icon TEXT,
+        is_system INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS assets (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        asset_type TEXT NOT NULL,
+        brand TEXT,
+        model TEXT,
+        identifier_code TEXT,
+        purchase_date TEXT,
+        purchase_price_minor INTEGER NOT NULL DEFAULT 0,
+        warranty_expires_on TEXT,
+        current_odometer_km INTEGER,
+        service_vendor_name TEXT,
+        service_vendor_phone TEXT,
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS maintenance_schedules (
+        id TEXT PRIMARY KEY NOT NULL,
+        asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        schedule_kind TEXT NOT NULL,
+        interval_months INTEGER,
+        interval_km INTEGER,
+        fixed_due_date TEXT,
+        lead_days INTEGER NOT NULL DEFAULT 15,
+        last_completed_on TEXT,
+        last_odometer_km INTEGER,
+        next_due_date TEXT,
+        next_due_km INTEGER,
+        snoozed_until TEXT,
+        notification_ids_json TEXT NOT NULL DEFAULT '[]',
+        is_active INTEGER NOT NULL DEFAULT 1
+      );
+
+      CREATE TABLE IF NOT EXISTS expenses (
+        id TEXT PRIMARY KEY NOT NULL,
+        category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+        asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+        schedule_id TEXT REFERENCES maintenance_schedules(id) ON DELETE SET NULL,
+        amount_minor INTEGER NOT NULL,
+        expense_date TEXT NOT NULL,
+        expense_type TEXT NOT NULL DEFAULT 'general',
+        payment_method TEXT,
+        odometer_km INTEGER,
+        merchant_name TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS expense_attachments (
+        id TEXT PRIMARY KEY NOT NULL,
+        expense_id TEXT REFERENCES expenses(id) ON DELETE CASCADE,
+        asset_id TEXT REFERENCES assets(id) ON DELETE CASCADE,
+        local_uri TEXT NOT NULL,
+        mime_type TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date DESC, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_expenses_asset ON expenses(asset_id, expense_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_schedules_due ON maintenance_schedules(is_active, next_due_date);
+
+      PRAGMA user_version = 1;
+      COMMIT;
+    `);
+  }
+}
