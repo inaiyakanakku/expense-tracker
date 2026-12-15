@@ -75,6 +75,7 @@ Defined in `src/db/client.ts`:
   - `src/db/repositories/scheduleRepo.ts`: `sqliteNotificationStore`, `syncScheduleNotificationsById`, `syncAllActiveAssetSchedules`.
 - **Services & Firebase Config:**
   - `firebase.json`, `.firebaserc` (`inaiyakanakku-expense`), `firestore.rules`, `firestore.indexes.json`, `.env.example`, `.env.local` (gitignored): Firebase Email/Password Auth + `(default)` Firestore database + owner-scoped security rules & schema validators deployed to `inaiyakanakku-expense`.
+  - `metro.config.js`: Adds `.wasm` to `resolver.assetExts` and `COEP: credentialless` / `COOP: same-origin` headers for `expo-sqlite` WebAssembly/SharedArrayBuffer support on web.
   - `src/services/firebaseClient.ts`: `isFirebaseConfigured`, `getFirebaseApp`, `getFirebaseAuth`, `getFirestoreDb`.
   - `src/services/syncService.ts`: `syncNow`, `scheduleBackgroundSync`, `startSyncListeners`, `getSyncStatus`, `subscribeSyncStatus`, `signInWithEmail`, `signUpWithEmail`, `signOutFirebase`.
   - `src/services/notifications.ts`: `reconcileNotificationsForSchedule` (re-exports `computeNextDueDate`, `resolveScheduleTriggerDate`).
