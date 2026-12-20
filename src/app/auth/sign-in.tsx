@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Alert,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -97,8 +98,19 @@ export default function SignInScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.heroCard}>
-          <Text style={styles.heroEyebrow}>CLOUD BACKUP & SYNC</Text>
-          <Text style={styles.heroTitle}>Welcome Back</Text>
+          <View style={styles.brandRow}>
+            <View style={styles.logoBadge}>
+              <Image
+                source={require('../../../assets/images/spendcare-logo.png')}
+                style={styles.logoImg}
+                resizeMode="contain"
+              />
+            </View>
+            <View style={styles.brandTextCol}>
+              <Text style={styles.heroEyebrow}>SPENDCARE</Text>
+              <Text style={styles.heroTitle}>Welcome Back</Text>
+            </View>
+          </View>
           <Text style={styles.heroSub}>
             Sign in to sync your local expenses, vehicles, maintenance schedules, and currency
             preference across devices.
@@ -205,12 +217,33 @@ const styles = StyleSheet.create({
     padding: 20,
     marginBottom: 16,
   },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  logoBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 4,
+  },
+  logoImg: {
+    width: 44,
+    height: 44,
+  },
+  brandTextCol: {
+    flex: 1,
+  },
   heroEyebrow: {
     fontSize: 11,
     fontWeight: '700',
     color: '#5EEAD4',
     letterSpacing: 0.8,
-    marginBottom: 6,
+    marginBottom: 2,
   },
   heroTitle: { fontSize: 24, fontWeight: '800', color: '#FFFFFF' },
   heroSub: { fontSize: 13, color: '#CBD5E1', marginTop: 6, lineHeight: 19 },

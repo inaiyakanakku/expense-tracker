@@ -200,7 +200,7 @@ export default function SettingsScreen() {
         ]}
       >
         <Text style={[styles.helperText, { color: colors.textMuted }]}>
-          Choose how Asset Expense Ledger looks on this device.
+          Choose how SpendCare looks on this device.
         </Text>
         <View style={styles.themeRow}>
           {THEME_MODES.map((item) => {

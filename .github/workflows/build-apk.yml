@@ -17,6 +17,7 @@ permissions:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     env:
       EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
       EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN }}
@@ -50,16 +51,16 @@ jobs:
 
       - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
 
       - name: Prepare APK artifact
-        run: cp android/app/build/outputs/apk/release/app-release.apk asset-expense-ledger.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk SpendCare.apk
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: asset-expense-ledger-apk
-          path: asset-expense-ledger.apk
+          name: SpendCare-apk
+          path: SpendCare.apk
 
       - name: Publish APK to GitHub Release
         env:
@@ -67,7 +68,7 @@ jobs:
         run: |
           gh release delete apk-latest --yes || true
           git push origin :refs/tags/apk-latest || true
-          gh release create apk-latest asset-expense-ledger.apk \
+          gh release create apk-latest SpendCare.apk \
             --target "${{ github.sha }}" \
-            --title "Latest Android APK" \
-            --notes "Automated Android APK build from commit ${{ github.sha }}"
+            --title "SpendCare Android APK" \
+            --notes "Automated SpendCare Android APK build from commit ${{ github.sha }}"
