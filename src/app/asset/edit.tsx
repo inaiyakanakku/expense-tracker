@@ -11,12 +11,14 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getAssetDetailBundle, updateAssetDetails } from '../../db/repositories/assetRepo';
+import { useCurrency } from '../../hooks/useCurrency';
 import { isValidIsoDate } from '../../utils/dates';
 import { parseRupeesToMinor } from '../../utils/money';
 
 export default function EditAssetScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const currency = useCurrency();
   const { id } = useLocalSearchParams<{ id?: string }>();
 
   const [name, setName] = useState('');
@@ -167,7 +169,7 @@ export default function EditAssetScreen() {
             />
           </View>
           <View style={styles.half}>
-            <Text style={styles.label}>Purchase Price (₹)</Text>
+            <Text style={styles.label}>Purchase Price ({currency.symbol.trim()})</Text>
             <TextInput
               style={styles.input}
               value={purchasePriceRupees}

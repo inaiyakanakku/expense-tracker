@@ -12,6 +12,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { getDueSoonSchedules, getMonthlySpendSummary } from '../../db/repositories/assetRepo';
 import { ExpenseListItem, listExpenses } from '../../db/repositories/expenseRepo';
+import { useCurrency } from '../../hooks/useCurrency';
 import { getLocalDatePlusDays, getLocalDateStr, getLocalYearMonth } from '../../utils/dates';
 import { formatInr } from '../../utils/money';
 
@@ -32,6 +33,7 @@ interface DueSoonItem {
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
+  useCurrency();
   const [yearMonth, setYearMonth] = useState(() => getLocalYearMonth());
 
   const [filterMode, setFilterMode] = useState<SpendFilterMode>('all');

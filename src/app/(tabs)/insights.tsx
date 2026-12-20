@@ -10,8 +10,10 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { CurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/currencies';
 import { getAssetsWithOwnershipStats, getDueSoonSchedules } from '../../db/repositories/assetRepo';
 import { CategorySpendRow, getMonthlyCategorySpend } from '../../db/repositories/expenseRepo';
+import { useCurrency } from '../../hooks/useCurrency';
 import {
   exportExpensesCsv,
   exportFullBackupJson,
@@ -19,17 +21,19 @@ import {
 } from '../../services/exportService';
 import {
   SyncStatus,
-  signInWithEmail,
+  signInWithGoogle,
   signOutFirebase,
-  signUpWithEmail,
   subscribeSyncStatus,
   syncNow,
+  updateUserProfile,
 } from '../../services/syncService';
+import { formatAuthError } from '../../utils/authErrors';
 import { getLocalDatePlusDays, getLocalDateStr, getLocalYearMonth } from '../../utils/dates';
-import { formatInr } from '../../utils/money';
+import { formatMoney } from '../../utils/money';
 
 export default function InsightsScreen() {
   const router = useRouter();
+  const currency = useCurrency();
   const [yearMonth, setYearMonth] = useState(() => getLocalYearMonth());
 
   const [categoryRows, setCategoryRows] = useState<CategorySpendRow[]>([]);
@@ -40,25 +44,37 @@ export default function InsightsScreen() {
     { schedule_id: string; asset_id: string; asset_name: string; title: string; next_due_date: string | null }[]
   >([]);
   const [refreshing, setRefreshing] = useState(false);
-  const [busyAction, setBusyAction] = useState<'json' | 'csv' | 'restore' | 'sync' | 'auth' | null>(null);
+  const [busyAction, setBusyAction] = useState<
+    'json' | 'csv' | 'restore' | 'sync' | 'auth' | 'profile' | null
+  >(null);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({
     configured: false,
+    googleConfigured: false,
     isOnline: true,
     isSyncing: false,
     uid: null,
     email: null,
+    displayName: null,
+    mobile: null,
+    currency: currency.code,
     pendingCount: 0,
     lastSyncedAt: null,
     lastError: null,
   });
-  const [emailInput, setEmailInput] = useState('');
-  const [passwordInput, setPasswordInput] = useState('');
-  const [isSignUpMode, setIsSignUpMode] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileName, setProfileName] = useState('');
+  const [profileMobile, setProfileMobile] = useState('');
+  const [profileCurrency, setProfileCurrency] = useState<CurrencyCode>(currency.code);
 
   useEffect(() => {
-    return subscribeSyncStatus(setSyncStatus);
-  }, []);
+    return subscribeSyncStatus((status) => {
+      setSyncStatus(status);
+      setProfileName((prev) => (editingProfile ? prev : status.displayName ?? ''));
+      setProfileMobile((prev) => (editingProfile ? prev : status.mobile ?? ''));
+      setProfileCurrency((prev) => (editingProfile ? prev : status.currency ?? currency.code));
+    });
+  }, [currency.code, editingProfile]);
 
   const loadInsights = useCallback(async () => {
     const currentYearMonth = getLocalYearMonth();
@@ -111,25 +127,44 @@ export default function InsightsScreen() {
     }
   }
 
-  async function handleAuthSubmit() {
-    if (!emailInput.trim() || passwordInput.length < 6) {
-      Alert.alert('Invalid credentials', 'Enter a valid email and at least 6 characters.');
-      return;
-    }
+  async function handleGoogleQuickSignIn() {
     setBusyAction('auth');
     try {
-      if (isSignUpMode) {
-        await signUpWithEmail(emailInput, passwordInput);
-      } else {
-        await signInWithEmail(emailInput, passwordInput);
-      }
-      setPasswordInput('');
+      await signInWithGoogle();
       await loadInsights();
     } catch (err) {
+      const msg = formatAuthError(err, 'Unable to sign in with Google.');
+      if (!msg.toLowerCase().includes('cancelled')) {
+        Alert.alert('Google Sign-In failed', msg);
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleSaveProfile() {
+    setBusyAction('profile');
+    try {
+      await updateUserProfile({
+        name: profileName,
+        mobile: profileMobile,
+        currency: profileCurrency,
+      });
+      setEditingProfile(false);
+    } catch (err) {
       Alert.alert(
-        isSignUpMode ? 'Sign-up failed' : 'Sign-in failed',
-        err instanceof Error ? err.message : 'Unable to authenticate with Firebase.'
+        'Profile update failed',
+        err instanceof Error ? err.message : 'Unable to save profile details.'
       );
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleQuickCurrencyChange(code: CurrencyCode) {
+    setBusyAction('profile');
+    try {
+      await updateUserProfile({ currency: code });
     } finally {
       setBusyAction(null);
     }
@@ -240,8 +275,8 @@ export default function InsightsScreen() {
               {item.name} — Repairs at {item.ratioPct}% of Purchase Price
             </Text>
             <Text style={styles.alertSub}>
-              Repairs: {formatInr(item.repair_minor)} vs. Purchase:{' '}
-              {formatInr(item.purchase_price_minor)}
+              Repairs: {formatMoney(item.repair_minor)} vs. Purchase:{' '}
+              {formatMoney(item.purchase_price_minor)}
             </Text>
           </Pressable>
         ))
@@ -258,7 +293,7 @@ export default function InsightsScreen() {
               <View key={row.category_name ?? 'other'} style={styles.barBlock}>
                 <View style={styles.barHeader}>
                   <Text style={styles.barLabel}>{row.category_name ?? 'Other'}</Text>
-                  <Text style={styles.barValue}>{formatInr(row.total_minor)}</Text>
+                  <Text style={styles.barValue}>{formatMoney(row.total_minor)}</Text>
                 </View>
                 <View style={styles.track}>
                   <View style={[styles.fill, { width: `${widthPct}%` }]} />
@@ -333,10 +368,91 @@ export default function InsightsScreen() {
           </Text>
         ) : syncStatus.uid ? (
           <View style={styles.backupActions}>
-            <Text style={styles.signedInText}>Signed in as {syncStatus.email ?? syncStatus.uid}</Text>
+            <Text style={styles.signedInText}>
+              Signed in as{' '}
+              {syncStatus.displayName
+                ? `${syncStatus.displayName} (${syncStatus.email ?? syncStatus.uid})`
+                : syncStatus.email ?? syncStatus.uid}
+            </Text>
+            <Text style={styles.profileMeta}>
+              Mobile: {syncStatus.mobile ?? 'Not added'} · Currency:{' '}
+              {syncStatus.currency ?? currency.code}
+            </Text>
             {syncStatus.lastError ? (
               <Text style={styles.syncErrorText}>Last error: {syncStatus.lastError}</Text>
             ) : null}
+
+            {editingProfile ? (
+              <View style={styles.profileEditor}>
+                <TextInput
+                  style={styles.authInput}
+                  value={profileName}
+                  onChangeText={setProfileName}
+                  placeholder="Full Name"
+                  autoCapitalize="words"
+                />
+                <TextInput
+                  style={styles.authInput}
+                  value={profileMobile}
+                  onChangeText={setProfileMobile}
+                  placeholder="Mobile Number"
+                  keyboardType="phone-pad"
+                />
+                <View style={styles.currencyRow}>
+                  {SUPPORTED_CURRENCIES.map((item) => {
+                    const active = profileCurrency === item.code;
+                    return (
+                      <Pressable
+                        key={item.code}
+                        style={[styles.currencyChip, active && styles.currencyChipActive]}
+                        onPress={() => setProfileCurrency(item.code)}
+                      >
+                        <Text
+                          style={[
+                            styles.currencyChipText,
+                            active && styles.currencyChipTextActive,
+                          ]}
+                        >
+                          {item.code} ({item.symbol.trim()})
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <View style={styles.twoActionRow}>
+                  <Pressable
+                    style={[styles.backupBtnSecondary, styles.halfBtn]}
+                    disabled={busyAction !== null}
+                    onPress={() => setEditingProfile(false)}
+                  >
+                    <Text style={styles.backupBtnSecondaryText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.backupBtnPrimary, styles.halfBtn]}
+                    disabled={busyAction !== null}
+                    onPress={handleSaveProfile}
+                  >
+                    <Text style={styles.backupBtnPrimaryText}>
+                      {busyAction === 'profile' ? 'Saving...' : 'Save Profile'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <Pressable
+                style={styles.backupBtnSecondary}
+                disabled={busyAction !== null}
+                onPress={() => {
+                  setProfileName(syncStatus.displayName ?? '');
+                  setProfileMobile(syncStatus.mobile ?? '');
+                  setProfileCurrency(syncStatus.currency ?? currency.code);
+                  setEditingProfile(true);
+                }}
+              >
+                <Text style={styles.backupBtnSecondaryText}>Edit Profile & Currency</Text>
+              </Pressable>
+            )}
+
             <Pressable
               style={styles.backupBtnPrimary}
               disabled={busyAction !== null || syncStatus.isSyncing}
@@ -357,45 +473,59 @@ export default function InsightsScreen() {
         ) : (
           <View style={styles.backupActions}>
             <Text style={styles.backupSub}>
-              Sign in to automatically sync your local SQLite ledger across devices whenever you
-              are online.
+              Sign in or create an account to automatically sync your local SQLite ledger and
+              currency preference across devices.
             </Text>
-            <TextInput
-              style={styles.authInput}
-              value={emailInput}
-              onChangeText={setEmailInput}
-              placeholder="Email"
-              autoCapitalize="none"
-              keyboardType="email-address"
-            />
-            <TextInput
-              style={styles.authInput}
-              value={passwordInput}
-              onChangeText={setPasswordInput}
-              placeholder="Password (min 6 chars)"
-              secureTextEntry
-            />
+            <View style={styles.twoActionRow}>
+              <Pressable
+                style={[styles.backupBtnPrimary, styles.halfBtn]}
+                disabled={busyAction !== null}
+                onPress={() => router.push('/auth/sign-in')}
+              >
+                <Text style={styles.backupBtnPrimaryText}>Sign In</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.backupBtnSecondary, styles.halfBtn]}
+                disabled={busyAction !== null}
+                onPress={() => router.push('/auth/sign-up')}
+              >
+                <Text style={styles.backupBtnSecondaryText}>Sign Up</Text>
+              </Pressable>
+            </View>
             <Pressable
-              style={styles.backupBtnPrimary}
+              style={styles.googleQuickBtn}
               disabled={busyAction !== null}
-              onPress={handleAuthSubmit}
+              onPress={handleGoogleQuickSignIn}
             >
-              <Text style={styles.backupBtnPrimaryText}>
-                {busyAction === 'auth'
-                  ? 'Please wait...'
-                  : isSignUpMode
-                  ? 'Create Sync Account'
-                  : 'Sign In & Sync'}
+              <Text style={styles.googleBadge}>G</Text>
+              <Text style={styles.googleQuickBtnText}>
+                {busyAction === 'auth' ? 'Connecting Google...' : 'Continue with Google'}
               </Text>
             </Pressable>
-            <Pressable
-              style={styles.switchModeBtn}
-              onPress={() => setIsSignUpMode((prev) => !prev)}
-            >
-              <Text style={styles.switchModeText}>
-                {isSignUpMode ? 'Already have an account? Sign In' : 'New user? Create Account'}
-              </Text>
-            </Pressable>
+
+            <Text style={styles.currencyLabel}>Display Currency</Text>
+            <View style={styles.currencyRow}>
+              {SUPPORTED_CURRENCIES.map((item) => {
+                const active = currency.code === item.code;
+                return (
+                  <Pressable
+                    key={item.code}
+                    style={[styles.currencyChip, active && styles.currencyChipActive]}
+                    disabled={busyAction !== null}
+                    onPress={() => handleQuickCurrencyChange(item.code)}
+                  >
+                    <Text
+                      style={[
+                        styles.currencyChipText,
+                        active && styles.currencyChipTextActive,
+                      ]}
+                    >
+                      {item.code} ({item.symbol.trim()})
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
         )}
       </View>
@@ -505,8 +635,38 @@ const styles = StyleSheet.create({
   statusOnlineText: { color: '#0F766E' },
   statusOfflineText: { color: '#92400E' },
   syncMeta: { fontSize: 11, color: '#475569', flex: 1 },
-  signedInText: { fontSize: 13, fontWeight: '600', color: '#0F172A', marginBottom: 4 },
+  signedInText: { fontSize: 13, fontWeight: '600', color: '#0F172A', marginBottom: 2 },
+  profileMeta: { fontSize: 12, color: '#475569', marginBottom: 4 },
   syncErrorText: { fontSize: 12, color: '#991B1B', marginBottom: 4 },
+  profileEditor: { gap: 8, marginTop: 4, marginBottom: 4 },
+  twoActionRow: { flexDirection: 'row', gap: 8 },
+  halfBtn: { flex: 1 },
+  googleQuickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingVertical: 11,
+  },
+  googleBadge: { fontSize: 15, fontWeight: '800', color: '#EA4335' },
+  googleQuickBtnText: { color: '#0F172A', fontSize: 13, fontWeight: '700' },
+  currencyLabel: { fontSize: 12, fontWeight: '700', color: '#334155', marginTop: 4 },
+  currencyRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  currencyChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  currencyChipActive: { backgroundColor: '#0F172A', borderColor: '#0F172A' },
+  currencyChipText: { fontSize: 11, fontWeight: '600', color: '#334155' },
+  currencyChipTextActive: { color: '#FFFFFF', fontWeight: '700' },
   authInput: {
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
@@ -517,8 +677,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#0F172A',
   },
-  switchModeBtn: { alignItems: 'center', paddingVertical: 6 },
-  switchModeText: { fontSize: 12, fontWeight: '600', color: '#0D9488' },
   backupSub: { fontSize: 12, color: '#475569', marginBottom: 8, lineHeight: 18 },
   backupActions: { gap: 8 },
   backupBtnPrimary: {

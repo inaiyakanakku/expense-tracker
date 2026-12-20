@@ -26,6 +26,17 @@ export function isFirebaseConfigured(): boolean {
   return Boolean(opts.apiKey && opts.projectId && opts.appId);
 }
 
+export function getGoogleWebClientId(): string {
+  const extra = (
+    Constants.expoConfig?.extra as { googleWebClientId?: string } | undefined
+  )?.googleWebClientId;
+  return (process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? extra ?? '').trim();
+}
+
+export function isGoogleSignInConfigured(): boolean {
+  return Boolean(getGoogleWebClientId());
+}
+
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;

@@ -5,7 +5,13 @@ import {
   isValidIsoDate,
   parseLocalDate,
 } from '../utils/dates';
-import { formatInr, parseRupeesToMinor } from '../utils/money';
+import {
+  formatInr,
+  formatMoney,
+  getActiveCurrencyCode,
+  parseRupeesToMinor,
+  setActiveCurrencyCode,
+} from '../utils/money';
 import { computeNextDueDate, resolveScheduleTriggerDate } from '../utils/scheduleMath';
 import { ASSET_TEMPLATES } from '../constants/assetTemplates';
 
@@ -40,6 +46,14 @@ describe('dates, money, and schedule math', () => {
 
     expect(formatInr(12050)).toBe('₹120.50');
     expect(formatInr(150000)).toBe('₹1,500');
+
+    expect(formatMoney(12050, 'USD')).toBe('$120.50');
+    expect(formatMoney(-2500, 'EUR')).toBe('-€25');
+
+    setActiveCurrencyCode('GBP');
+    expect(getActiveCurrencyCode()).toBe('GBP');
+    expect(formatInr(4250)).toBe('£42.50');
+    setActiveCurrencyCode('INR');
   });
 
   it('computes next due dates and notification trigger dates', () => {

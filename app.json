@@ -48,7 +48,13 @@
       ],
       "expo-sqlite",
       "expo-sharing",
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "@react-native-google-signin/google-signin",
+        {
+          "iosUrlScheme": "com.googleusercontent.apps.861980856847-28h6il64009nvrascr5rasu73r91a8t9"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

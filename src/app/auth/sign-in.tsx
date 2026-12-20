@@ -1,0 +1,280 @@
+import React, { useState } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { isFirebaseConfigured } from '../../services/firebaseClient';
+import { signInWithEmail, signInWithGoogle } from '../../services/syncService';
+import { formatAuthError } from '../../utils/authErrors';
+
+export default function SignInScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const firebaseReady = isFirebaseConfigured();
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [busyMode, setBusyMode] = useState<'email' | 'google' | null>(null);
+
+  function finishAuth() {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)/insights');
+    }
+  }
+
+  async function handleEmailSignIn() {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      Alert.alert('Valid email required', 'Enter your registered email address.');
+      return;
+    }
+    if (password.length < 6) {
+      Alert.alert('Password required', 'Enter your password (at least 6 characters).');
+      return;
+    }
+
+    setBusyMode('email');
+    try {
+      await signInWithEmail(trimmedEmail, password);
+      finishAuth();
+    } catch (err) {
+      Alert.alert('Sign In Failed', formatAuthError(err, 'Unable to sign in.'));
+    } finally {
+      setBusyMode(null);
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    setBusyMode('google');
+    try {
+      await signInWithGoogle();
+      finishAuth();
+    } catch (err) {
+      const msg = formatAuthError(err, 'Unable to sign in with Google.');
+      if (!msg.toLowerCase().includes('cancelled')) {
+        Alert.alert('Google Sign-In Failed', msg);
+      }
+    } finally {
+      setBusyMode(null);
+    }
+  }
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(32, insets.bottom + 16) },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.heroCard}>
+          <Text style={styles.heroEyebrow}>CLOUD BACKUP & SYNC</Text>
+          <Text style={styles.heroTitle}>Welcome Back</Text>
+          <Text style={styles.heroSub}>
+            Sign in to sync your local expenses, vehicles, maintenance schedules, and currency
+            preference across devices.
+          </Text>
+        </View>
+
+        {!firebaseReady ? (
+          <View style={styles.warnCard}>
+            <Text style={styles.warnText}>
+              Firebase SDK keys are not configured yet. Add EXPO_PUBLIC_FIREBASE_* values in
+              .env to enable cloud sign-in.
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={styles.card}>
+          <Text style={styles.label}>Email</Text>
+          <TextInput
+            style={styles.input}
+            value={email}
+            onChangeText={setEmail}
+            placeholder="you@example.com"
+            placeholderTextColor="#94A3B8"
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+            textContentType="emailAddress"
+            editable={busyMode === null}
+          />
+
+          <Text style={styles.label}>Password</Text>
+          <View style={styles.passwordWrap}>
+            <TextInput
+              style={styles.passwordInput}
+              value={password}
+              onChangeText={setPassword}
+              placeholder="Enter password"
+              placeholderTextColor="#94A3B8"
+              secureTextEntry={!showPassword}
+              textContentType="password"
+              editable={busyMode === null}
+            />
+            <Pressable
+              style={styles.togglePassBtn}
+              onPress={() => setShowPassword((prev) => !prev)}
+            >
+              <Text style={styles.togglePassText}>{showPassword ? 'Hide' : 'Show'}</Text>
+            </Pressable>
+          </View>
+
+          <Pressable
+            style={[
+              styles.primaryBtn,
+              (busyMode !== null || !firebaseReady) && styles.btnDisabled,
+            ]}
+            disabled={busyMode !== null || !firebaseReady}
+            onPress={handleEmailSignIn}
+          >
+            <Text style={styles.primaryBtnText}>
+              {busyMode === 'email' ? 'Signing In...' : 'Sign In'}
+            </Text>
+          </Pressable>
+
+          <View style={styles.dividerRow}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.dividerText}>or</Text>
+            <View style={styles.dividerLine} />
+          </View>
+
+          <Pressable
+            style={[
+              styles.googleBtn,
+              (busyMode !== null || !firebaseReady) && styles.btnDisabled,
+            ]}
+            disabled={busyMode !== null || !firebaseReady}
+            onPress={handleGoogleSignIn}
+          >
+            <Text style={styles.googleBadge}>G</Text>
+            <Text style={styles.googleBtnText}>
+              {busyMode === 'google' ? 'Connecting Google...' : 'Continue with Google'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <Pressable
+          style={styles.footerLinkBtn}
+          disabled={busyMode !== null}
+          onPress={() => router.replace('/auth/sign-up')}
+        >
+          <Text style={styles.footerLinkText}>Don&apos;t have an account? Create Account</Text>
+        </Pressable>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#F8FAFC' },
+  scrollContent: { padding: 16 },
+  heroCard: {
+    backgroundColor: '#0F172A',
+    borderRadius: 18,
+    padding: 20,
+    marginBottom: 16,
+  },
+  heroEyebrow: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#5EEAD4',
+    letterSpacing: 0.8,
+    marginBottom: 6,
+  },
+  heroTitle: { fontSize: 24, fontWeight: '800', color: '#FFFFFF' },
+  heroSub: { fontSize: 13, color: '#CBD5E1', marginTop: 6, lineHeight: 19 },
+  warnCard: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16,
+  },
+  warnText: { fontSize: 12, color: '#92400E', lineHeight: 17 },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  label: { fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 6 },
+  input: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: '#0F172A',
+    marginBottom: 14,
+  },
+  passwordWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    marginBottom: 18,
+  },
+  passwordInput: {
+    flex: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    fontSize: 15,
+    color: '#0F172A',
+  },
+  togglePassBtn: { paddingHorizontal: 14, paddingVertical: 10 },
+  togglePassText: { fontSize: 12, fontWeight: '700', color: '#0D9488' },
+  primaryBtn: {
+    backgroundColor: '#0F172A',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  primaryBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  btnDisabled: { opacity: 0.55 },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: 16,
+    gap: 10,
+  },
+  dividerLine: { flex: 1, height: 1, backgroundColor: '#E2E8F0' },
+  dividerText: { fontSize: 12, fontWeight: '600', color: '#94A3B8' },
+  googleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingVertical: 13,
+  },
+  googleBadge: { fontSize: 16, fontWeight: '800', color: '#EA4335' },
+  googleBtnText: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
+  footerLinkBtn: { paddingVertical: 18, alignItems: 'center' },
+  footerLinkText: { fontSize: 14, fontWeight: '700', color: '#0D9488' },
+});

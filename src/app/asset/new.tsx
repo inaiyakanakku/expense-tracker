@@ -12,12 +12,14 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ASSET_TEMPLATES } from '../../constants/assetTemplates';
 import { createAssetFromTemplate } from '../../db/seed';
+import { useCurrency } from '../../hooks/useCurrency';
 import { addMonthsClamped, getLocalDateStr, isValidIsoDate } from '../../utils/dates';
 import { parseRupeesToMinor } from '../../utils/money';
 
 export default function AddAssetScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const currency = useCurrency();
   const todayStr = useMemo(() => getLocalDateStr(), []);
 
   const [selectedType, setSelectedType] = useState<string>(ASSET_TEMPLATES[0].assetType);
@@ -213,7 +215,7 @@ export default function AddAssetScreen() {
             />
           </View>
           <View style={styles.halfInput}>
-            <Text style={styles.fieldLabel}>Purchase Price (₹)</Text>
+            <Text style={styles.fieldLabel}>Purchase Price ({currency.symbol.trim()})</Text>
             <TextInput
               style={styles.input}
               value={purchasePriceRupees}

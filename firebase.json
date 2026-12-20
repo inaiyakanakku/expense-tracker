@@ -5,7 +5,15 @@
   },
   "auth": {
     "providers": {
-      "emailPassword": true
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Asset Expense Ledger",
+        "supportEmail": "inaiyakanakku@gmail.com",
+        "authorizedRedirectUris": [
+          "https://inaiyakanakku-expense.firebaseapp.com/__/auth/handler",
+          "http://localhost:8081"
+        ]
+      }
     }
   }
 }

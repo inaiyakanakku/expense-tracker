@@ -1,35 +1,76 @@
+import { Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import {
+  GoogleAuthProvider,
   User,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   query,
   setDoc,
   where,
 } from 'firebase/firestore';
 import type { SQLiteDatabase } from 'expo-sqlite';
+import {
+  CurrencyCode,
+  DEFAULT_CURRENCY,
+  isSupportedCurrency,
+  normalizeCurrencyCode,
+} from '../constants/currencies';
 import { getDb } from '../db/client';
 import { SyncEntityType } from '../db/syncOutbox';
+import { getActiveCurrencyCode, setActiveCurrencyCode } from '../utils/money';
 import {
   getFirebaseAuth,
   getFirestoreDb,
+  getGoogleWebClientId,
   isFirebaseConfigured,
+  isGoogleSignInConfigured,
 } from './firebaseClient';
 import { reconcileAllActiveSchedulesSweep } from './reconcileSweep';
 
+export interface UserProfile {
+  name: string | null;
+  mobile: string | null;
+  email: string | null;
+  currency: CurrencyCode;
+  photoUrl: string | null;
+  authProvider: string | null;
+}
+
+export interface SignUpInput {
+  name: string;
+  mobile: string;
+  email: string;
+  password: string;
+  currency: CurrencyCode;
+}
+
+export interface GoogleAuthResult {
+  user: User;
+  profile: UserProfile;
+}
+
 export interface SyncStatus {
   configured: boolean;
+  googleConfigured: boolean;
   isOnline: boolean;
   isSyncing: boolean;
   uid: string | null;
   email: string | null;
+  displayName: string | null;
+  mobile: string | null;
+  currency: CurrencyCode;
   pendingCount: number;
   lastSyncedAt: string | null;
   lastError: string | null;
@@ -79,36 +120,110 @@ async function setMeta(
   );
 }
 
+function cleanOptionalText(value: string | null | undefined, maxLen: number): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, maxLen);
+}
+
+export async function loadSavedCurrencyPreference(): Promise<CurrencyCode> {
+  try {
+    const db = await getDb();
+    const saved = await getMeta(db, 'preferred_currency');
+    return setActiveCurrencyCode(saved ?? DEFAULT_CURRENCY);
+  } catch {
+    return getActiveCurrencyCode();
+  }
+}
+
+async function readLocalProfile(db: SQLiteDatabase, user?: User | null): Promise<UserProfile> {
+  const [name, mobile, email, currencyMeta, photoUrl, authProvider] = await Promise.all([
+    getMeta(db, 'profile_name'),
+    getMeta(db, 'profile_mobile'),
+    getMeta(db, 'profile_email'),
+    getMeta(db, 'preferred_currency'),
+    getMeta(db, 'profile_photo_url'),
+    getMeta(db, 'profile_auth_provider'),
+  ]);
+
+  const currency = normalizeCurrencyCode(currencyMeta ?? getActiveCurrencyCode());
+  return {
+    name: cleanOptionalText(name ?? user?.displayName ?? null, 120),
+    mobile: cleanOptionalText(mobile, 30),
+    email: cleanOptionalText(email ?? user?.email ?? null, 320),
+    currency,
+    photoUrl: cleanOptionalText(photoUrl ?? user?.photoURL ?? null, 500),
+    authProvider: cleanOptionalText(
+      authProvider ?? user?.providerData?.[0]?.providerId ?? null,
+      40
+    ),
+  };
+}
+
+async function writeLocalProfile(db: SQLiteDatabase, profile: Partial<UserProfile>): Promise<void> {
+  if (profile.name !== undefined) {
+    await setMeta(db, 'profile_name', cleanOptionalText(profile.name, 120));
+  }
+  if (profile.mobile !== undefined) {
+    await setMeta(db, 'profile_mobile', cleanOptionalText(profile.mobile, 30));
+  }
+  if (profile.email !== undefined) {
+    await setMeta(db, 'profile_email', cleanOptionalText(profile.email, 320));
+  }
+  if (profile.currency !== undefined) {
+    const normalized = normalizeCurrencyCode(profile.currency);
+    await setMeta(db, 'preferred_currency', normalized);
+    setActiveCurrencyCode(normalized);
+  }
+  if (profile.photoUrl !== undefined) {
+    await setMeta(db, 'profile_photo_url', cleanOptionalText(profile.photoUrl, 500));
+  }
+  if (profile.authProvider !== undefined) {
+    await setMeta(db, 'profile_auth_provider', cleanOptionalText(profile.authProvider, 40));
+  }
+}
+
 export async function getSyncStatus(): Promise<SyncStatus> {
   const configured = isFirebaseConfigured();
+  const googleConfigured =
+    Platform.OS === 'web'
+      ? configured
+      : Boolean(
+          configured &&
+            (typeof isGoogleSignInConfigured === 'function' ? isGoogleSignInConfigured() : false)
+        );
   let uid: string | null = null;
-  let email: string | null = null;
+  let user: User | null = null;
 
   if (configured) {
     try {
-      const user = getFirebaseAuth().currentUser;
+      user = getFirebaseAuth().currentUser;
       uid = user?.uid ?? null;
-      email = user?.email ?? null;
     } catch {
       uid = null;
-      email = null;
+      user = null;
     }
   }
 
   try {
     const db = await getDb();
-    const [pendingRow, lastSyncedAt, lastError] = await Promise.all([
+    const [pendingRow, lastSyncedAt, lastError, profile] = await Promise.all([
       db.getFirstAsync<{ count: number }>(`SELECT COUNT(*) AS count FROM sync_outbox`),
       getMeta(db, 'last_synced_at'),
       getMeta(db, 'last_sync_error'),
+      readLocalProfile(db, user),
     ]);
 
     return {
       configured,
+      googleConfigured,
       isOnline: cachedOnline,
       isSyncing: cachedSyncing,
       uid,
-      email,
+      email: profile.email ?? user?.email ?? null,
+      displayName: profile.name,
+      mobile: profile.mobile,
+      currency: profile.currency,
       pendingCount: pendingRow?.count ?? 0,
       lastSyncedAt,
       lastError,
@@ -116,10 +231,14 @@ export async function getSyncStatus(): Promise<SyncStatus> {
   } catch {
     return {
       configured,
+      googleConfigured,
       isOnline: cachedOnline,
       isSyncing: cachedSyncing,
       uid,
-      email,
+      email: user?.email ?? null,
+      displayName: cleanOptionalText(user?.displayName ?? null, 120),
+      mobile: null,
+      currency: getActiveCurrencyCode(),
       pendingCount: 0,
       lastSyncedAt: null,
       lastError: null,
@@ -559,10 +678,50 @@ export async function syncNow(_reason = 'manual'): Promise<SyncResult> {
     await emitSyncStatus();
 
     try {
+      const userDocRef = doc(getFirestoreDb(), 'users', user.uid);
+      const localProfile = await readLocalProfile(db, user);
+      let mergedProfile: UserProfile = localProfile;
+
+      if (typeof getDoc === 'function') {
+        const remoteSnap = await getDoc(userDocRef);
+        const remoteData = remoteSnap?.exists?.()
+          ? (remoteSnap.data() as Partial<UserProfile> | undefined)
+          : undefined;
+        if (remoteData) {
+          const remoteCurrency = isSupportedCurrency(remoteData.currency)
+            ? remoteData.currency
+            : undefined;
+          mergedProfile = {
+            name: cleanOptionalText(localProfile.name ?? remoteData.name ?? user.displayName, 120),
+            mobile: cleanOptionalText(localProfile.mobile ?? remoteData.mobile, 30),
+            email: cleanOptionalText(user.email ?? remoteData.email ?? localProfile.email, 320),
+            currency:
+              (await getMeta(db, 'preferred_currency')) && localProfile.name
+                ? localProfile.currency
+                : remoteCurrency ?? localProfile.currency,
+            photoUrl: cleanOptionalText(user.photoURL ?? remoteData.photoUrl ?? localProfile.photoUrl, 500),
+            authProvider: cleanOptionalText(
+              localProfile.authProvider ??
+                remoteData.authProvider ??
+                user.providerData?.[0]?.providerId,
+              40
+            ),
+          };
+          await writeLocalProfile(db, mergedProfile);
+        } else {
+          await writeLocalProfile(db, mergedProfile);
+        }
+      }
+
       await setDoc(
-        doc(getFirestoreDb(), 'users', user.uid),
+        userDocRef,
         {
-          email: user.email ?? null,
+          name: mergedProfile.name,
+          mobile: mergedProfile.mobile,
+          email: mergedProfile.email ?? user.email ?? null,
+          currency: mergedProfile.currency,
+          photoUrl: mergedProfile.photoUrl,
+          authProvider: mergedProfile.authProvider,
           updatedAt: new Date().toISOString(),
         },
         { merge: true }
@@ -604,32 +763,198 @@ export function scheduleBackgroundSync(delayMs = 400): void {
   }, delayMs);
 }
 
+export async function updateUserProfile(updates: {
+  name?: string | null;
+  mobile?: string | null;
+  currency?: CurrencyCode;
+}): Promise<UserProfile> {
+  const db = await getDb();
+  const payload: Partial<UserProfile> = {};
+  if (updates.name !== undefined) payload.name = cleanOptionalText(updates.name, 120);
+  if (updates.mobile !== undefined) payload.mobile = cleanOptionalText(updates.mobile, 30);
+  if (updates.currency !== undefined) payload.currency = normalizeCurrencyCode(updates.currency);
+
+  await writeLocalProfile(db, payload);
+
+  const auth = isFirebaseConfigured() ? getFirebaseAuth() : null;
+  const user = auth?.currentUser ?? null;
+  const nextProfile = await readLocalProfile(db, user);
+
+  if (user && payload.name && typeof updateProfile === 'function') {
+    await updateProfile(user, { displayName: payload.name }).catch(() => {});
+  }
+
+  if (user && cachedOnline) {
+    await setDoc(
+      doc(getFirestoreDb(), 'users', user.uid),
+      {
+        name: nextProfile.name,
+        mobile: nextProfile.mobile,
+        email: nextProfile.email ?? user.email ?? null,
+        currency: nextProfile.currency,
+        photoUrl: nextProfile.photoUrl,
+        authProvider: nextProfile.authProvider,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  }
+
+  await emitSyncStatus();
+  return nextProfile;
+}
+
 export async function signInWithEmail(email: string, password: string): Promise<User> {
   const cred = await signInWithEmailAndPassword(
     getFirebaseAuth(),
     email.trim(),
     password
   );
+  const db = await getDb();
+  await writeLocalProfile(db, {
+    email: cred.user.email ?? email.trim(),
+    name: cred.user.displayName ?? undefined,
+    photoUrl: cred.user.photoURL ?? undefined,
+    authProvider: 'password',
+  });
   await syncNow('sign_in');
   return cred.user;
 }
 
-export async function signUpWithEmail(email: string, password: string): Promise<User> {
+export async function signUpWithProfile(input: SignUpInput): Promise<User> {
+  const trimmedName = cleanOptionalText(input.name, 120);
+  if (!trimmedName) {
+    throw new Error('Please enter your full name.');
+  }
+  const trimmedMobile = cleanOptionalText(input.mobile, 30);
+  if (!trimmedMobile || trimmedMobile.replace(/\D/g, '').length < 7) {
+    throw new Error('Please enter a valid mobile number.');
+  }
+  const trimmedEmail = input.email.trim();
+  const normalizedCurrency = normalizeCurrencyCode(input.currency);
+
+  const auth = getFirebaseAuth();
+  const cred = await createUserWithEmailAndPassword(auth, trimmedEmail, input.password);
+  if (typeof updateProfile === 'function') {
+    await updateProfile(cred.user, { displayName: trimmedName }).catch(() => {});
+  }
+
+  const db = await getDb();
+  await writeLocalProfile(db, {
+    name: trimmedName,
+    mobile: trimmedMobile,
+    email: cred.user.email ?? trimmedEmail,
+    currency: normalizedCurrency,
+    photoUrl: cred.user.photoURL ?? null,
+    authProvider: 'password',
+  });
+
+  await syncNow('sign_up');
+  return cred.user;
+}
+
+export async function signUpWithEmail(
+  email: string,
+  password: string,
+  profile?: Partial<Omit<SignUpInput, 'email' | 'password'>>
+): Promise<User> {
   const cred = await createUserWithEmailAndPassword(
     getFirebaseAuth(),
     email.trim(),
     password
   );
+  if (profile?.name && typeof updateProfile === 'function') {
+    await updateProfile(cred.user, { displayName: profile.name.trim() }).catch(() => {});
+  }
+  const db = await getDb();
+  await writeLocalProfile(db, {
+    name: profile?.name ?? cred.user.displayName ?? null,
+    mobile: profile?.mobile ?? null,
+    email: cred.user.email ?? email.trim(),
+    currency: profile?.currency ?? getActiveCurrencyCode(),
+    authProvider: 'password',
+  });
   await syncNow('sign_up');
   return cred.user;
+}
+
+function getNativeGoogleSignin() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const mod = require('@react-native-google-signin/google-signin') as typeof import('@react-native-google-signin/google-signin');
+  return mod.GoogleSignin;
+}
+
+export async function signInWithGoogle(options?: {
+  currency?: CurrencyCode;
+  mobile?: string;
+}): Promise<GoogleAuthResult> {
+  const auth = getFirebaseAuth();
+  let user: User;
+
+  if (Platform.OS === 'web') {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const cred = await signInWithPopup(auth, provider);
+    user = cred.user;
+  } else {
+    const webClientId = typeof getGoogleWebClientId === 'function' ? getGoogleWebClientId() : '';
+    if (!webClientId) {
+      throw new Error(
+        'Google Sign-In requires EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID in your .env configuration.'
+      );
+    }
+    const GoogleSignin = getNativeGoogleSignin();
+    GoogleSignin.configure({ webClientId });
+    await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+    const response = await GoogleSignin.signIn();
+    if (response.type !== 'success') {
+      throw new Error('Google sign-in was cancelled.');
+    }
+    const idToken = response.data.idToken;
+    if (!idToken) {
+      throw new Error('Google Sign-In did not return an ID token.');
+    }
+    const credential = GoogleAuthProvider.credential(idToken);
+    const cred = await signInWithCredential(auth, credential);
+    user = cred.user;
+  }
+
+  const db = await getDb();
+  await writeLocalProfile(db, {
+    name: cleanOptionalText(user.displayName ?? null, 120),
+    mobile: options?.mobile ? cleanOptionalText(options.mobile, 30) : undefined,
+    email: cleanOptionalText(user.email ?? null, 320),
+    currency: options?.currency ? normalizeCurrencyCode(options.currency) : undefined,
+    photoUrl: cleanOptionalText(user.photoURL ?? null, 500),
+    authProvider: 'google.com',
+  });
+
+  await syncNow('google_sign_in');
+  const profile = await readLocalProfile(db, user);
+  return { user, profile };
 }
 
 export async function signOutFirebase(): Promise<void> {
   if (!isFirebaseConfigured()) return;
   await signOut(getFirebaseAuth());
+  if (Platform.OS !== 'web') {
+    try {
+      const GoogleSignin = getNativeGoogleSignin();
+      await GoogleSignin.signOut().catch(() => {});
+    } catch {
+      // Native module unavailable in Jest or environments without Google Play Services.
+    }
+  }
   const db = await getDb();
-  await setMeta(db, 'synced_uid', null);
-  await setMeta(db, 'last_pulled_at', null);
+  await Promise.all([
+    setMeta(db, 'synced_uid', null),
+    setMeta(db, 'last_pulled_at', null),
+    setMeta(db, 'profile_name', null),
+    setMeta(db, 'profile_mobile', null),
+    setMeta(db, 'profile_email', null),
+    setMeta(db, 'profile_photo_url', null),
+    setMeta(db, 'profile_auth_provider', null),
+  ]);
   await emitSyncStatus();
 }
 

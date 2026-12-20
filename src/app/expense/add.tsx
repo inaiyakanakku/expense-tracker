@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCurrency } from '../../hooks/useCurrency';
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -56,6 +57,7 @@ const PAYMENT_METHODS = ['UPI', 'Card', 'Cash', 'Bank'] as const;
 export default function AddExpenseScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const currency = useCurrency();
   const params = useLocalSearchParams<{
     expenseId?: string;
     preselectedAssetId?: string;
@@ -394,7 +396,7 @@ export default function AddExpenseScreen() {
       <Stack.Screen options={{ title: isEditing ? 'Edit Expense' : 'Add Expense' }} />
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.amountCard}>
-          <Text style={styles.label}>Amount (₹)</Text>
+          <Text style={styles.label}>Amount ({currency.symbol.trim()})</Text>
           <TextInput
             style={styles.amountInput}
             value={amountInput}

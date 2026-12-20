@@ -21,11 +21,13 @@ import {
   snoozeScheduleByDays,
 } from '../../db/repositories/assetRepo';
 import { exportAssetServiceReportPdf } from '../../services/exportService';
+import { useCurrency } from '../../hooks/useCurrency';
 import { formatInr } from '../../utils/money';
 
 export default function AssetDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  useCurrency();
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const [asset, setAsset] = useState<AssetDetailRow | null>(null);

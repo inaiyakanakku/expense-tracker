@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { getAssetsWithOwnershipStats } from '../../db/repositories/assetRepo';
+import { useCurrency } from '../../hooks/useCurrency';
 import { getLocalDateStr } from '../../utils/dates';
 import { formatInr } from '../../utils/money';
 
@@ -39,6 +40,7 @@ function getWarrantyStatus(warrantyExpiresOn: string | null): {
 
 export default function AssetsHubScreen() {
   const router = useRouter();
+  useCurrency();
   const [assets, setAssets] = useState<AssetSummaryRow[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 

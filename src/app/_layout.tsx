@@ -5,7 +5,11 @@ import * as Notifications from 'expo-notifications';
 import { getDb } from '../db/client';
 import { seedDefaultCategories } from '../db/seed';
 import { reconcileUpcomingSchedulesSweep } from '../services/reconcileSweep';
-import { startSyncListeners, syncNow } from '../services/syncService';
+import {
+  loadSavedCurrencyPreference,
+  startSyncListeners,
+  syncNow,
+} from '../services/syncService';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -61,6 +65,7 @@ export default function RootLayout() {
       try {
         await getDb();
         await seedDefaultCategories();
+        await loadSavedCurrencyPreference();
 
         if (!active) return;
         setIsReady(true);
@@ -168,6 +173,20 @@ export default function RootLayout() {
         name="asset/[id]"
         options={{
           title: 'Asset History',
+        }}
+      />
+      <Stack.Screen
+        name="auth/sign-in"
+        options={{
+          title: 'Sign In',
+          presentation: 'modal',
+        }}
+      />
+      <Stack.Screen
+        name="auth/sign-up"
+        options={{
+          title: 'Create Account',
+          presentation: 'modal',
         }}
       />
     </Stack>

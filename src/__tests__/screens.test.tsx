@@ -215,10 +215,14 @@ describe('Core screens UI integration', () => {
     (subscribeSyncStatus as jest.Mock).mockImplementation((cb) => {
       cb({
         configured: true,
+        googleConfigured: true,
         isOnline: false,
         isSyncing: false,
         uid: 'u1',
         email: 'user@example.com',
+        displayName: 'Test User',
+        mobile: '+91 9876543210',
+        currency: 'INR',
         pendingCount: 3,
         lastSyncedAt: null,
         lastError: null,
@@ -252,7 +256,8 @@ describe('Core screens UI integration', () => {
       ).toBeTruthy();
       expect(screen.getByText('Offline')).toBeTruthy();
       expect(screen.getByText('Pending changes: 3')).toBeTruthy();
-      expect(screen.getByText('Signed in as user@example.com')).toBeTruthy();
+      expect(screen.getByText('Signed in as Test User (user@example.com)')).toBeTruthy();
+      expect(screen.getByText('Mobile: +91 9876543210 · Currency: INR')).toBeTruthy();
     });
   });
 });

@@ -8,9 +8,14 @@ rules_version = '2';
 // per signed-in Firebase Auth user (`request.auth.uid == userId`).
 //
 // Document: /users/{userId}
-//   Optional user profile & sync metadata.
+//   Owner-scoped user profile & sync metadata.
 //   Fields:
-//     - email: string | null (optional, valid email <= 320 chars)
+//     - name: string | null (optional/nullable, 0-120 chars)
+//     - mobile: string | null (optional/nullable, 0-30 chars)
+//     - email: string | null (optional/nullable, valid email <= 320 chars)
+//     - currency: string | null (optional/nullable, in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'])
+//     - photoUrl: string | null (optional/nullable, 0-500 chars)
+//     - authProvider: string | null (optional/nullable, 0-40 chars)
 //     - updatedAt: string (required, ISO 8601 UTC/offset timestamp)
 //
 // Collection: /users/{userId}/categories/{categoryId}
@@ -190,9 +195,17 @@ service cloud.firestore {
     // ===============================================================
 
     function isValidUserProfile(data) {
-      return hasOnlyAllowedFields(data, ['email', 'updatedAt']) &&
+      return hasOnlyAllowedFields(data, [
+          'name', 'mobile', 'email', 'currency', 'photoUrl', 'authProvider', 'updatedAt'
+        ]) &&
         hasRequiredFields(data, ['updatedAt']) &&
+        hasNullableString(data, 'name', 0, 120) &&
+        hasNullableString(data, 'mobile', 0, 30) &&
         hasNullableEmail(data, 'email') &&
+        (!('currency' in data) || data.currency == null ||
+          (data.currency is string && data.currency in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'])) &&
+        hasNullableString(data, 'photoUrl', 0, 500) &&
+        hasNullableString(data, 'authProvider', 0, 40) &&
         isIsoTimestamp(data.updatedAt);
     }
 

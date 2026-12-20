@@ -1,10 +1,23 @@
 import { DatabaseSync } from 'node:sqlite';
 import NetInfo from '@react-native-community/netinfo';
-import { getDocs, setDoc } from 'firebase/firestore';
+import { getDoc, getDocs, setDoc } from 'firebase/firestore';
+import {
+  GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  signInWithCredential,
+  updateProfile,
+} from 'firebase/auth';
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { getDb } from '../db/client';
 import { createExpenseWithAssetSync } from '../db/repositories/expenseRepo';
 import { getFirebaseAuth, isFirebaseConfigured } from '../services/firebaseClient';
-import { syncNow } from '../services/syncService';
+import {
+  signInWithGoogle,
+  signUpWithProfile,
+  syncNow,
+  updateUserProfile,
+} from '../services/syncService';
+import { setActiveCurrencyCode } from '../utils/money';
 
 jest.mock('../db/client', () => ({
   getDb: jest.fn(),
@@ -20,10 +33,34 @@ jest.mock('../services/reconcileSweep', () => ({
 
 jest.mock('../services/firebaseClient', () => ({
   isFirebaseConfigured: jest.fn(() => true),
+  isGoogleSignInConfigured: jest.fn(() => true),
+  getGoogleWebClientId: jest.fn(() => 'web-client-123.apps.googleusercontent.com'),
   getFirebaseAuth: jest.fn(() => ({
     currentUser: { uid: 'user-1', email: 'test@example.com' },
   })),
   getFirestoreDb: jest.fn(() => ({})),
+}));
+
+jest.mock('firebase/auth', () => ({
+  GoogleAuthProvider: Object.assign(jest.fn(), {
+    credential: jest.fn((idToken: string) => ({ providerId: 'google.com', idToken })),
+  }),
+  signInWithEmailAndPassword: jest.fn(),
+  createUserWithEmailAndPassword: jest.fn(),
+  signInWithCredential: jest.fn(),
+  signInWithPopup: jest.fn(),
+  signOut: jest.fn().mockResolvedValue(undefined),
+  updateProfile: jest.fn().mockResolvedValue(undefined),
+  onAuthStateChanged: jest.fn(() => jest.fn()),
+}));
+
+jest.mock('@react-native-google-signin/google-signin', () => ({
+  GoogleSignin: {
+    configure: jest.fn(),
+    hasPlayServices: jest.fn().mockResolvedValue(true),
+    signIn: jest.fn(),
+    signOut: jest.fn().mockResolvedValue(null),
+  },
 }));
 
 jest.mock('firebase/firestore', () => ({
@@ -32,6 +69,7 @@ jest.mock('firebase/firestore', () => ({
   query: jest.fn((colRef) => colRef),
   where: jest.fn(() => ({})),
   setDoc: jest.fn().mockResolvedValue(undefined),
+  getDoc: jest.fn().mockResolvedValue({ exists: () => false }),
   getDocs: jest.fn().mockResolvedValue({ docs: [] }),
 }));
 
@@ -271,5 +309,61 @@ describe('syncService offline-first to online sync', () => {
       `SELECT COUNT(*) AS count FROM sync_outbox`
     );
     expect(pending?.count).toBe(0);
+  });
+
+  it('registers profile (name, mobile, email, currency) and signs in with Google', async () => {
+    setActiveCurrencyCode('INR');
+    (createUserWithEmailAndPassword as jest.Mock).mockResolvedValueOnce({
+      user: { uid: 'user-1', email: 'priya@example.com', displayName: null, photoURL: null },
+    });
+
+    await signUpWithProfile({
+      name: 'Priya Nair',
+      mobile: '+91 98765 43210',
+      email: 'priya@example.com',
+      password: 'password123',
+      currency: 'USD',
+    });
+
+    expect(updateProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ uid: 'user-1' }),
+      { displayName: 'Priya Nair' }
+    );
+    expect(setDoc).toHaveBeenCalledWith(
+      { path: 'users/user-1' },
+      expect.objectContaining({
+        name: 'Priya Nair',
+        mobile: '+91 98765 43210',
+        email: 'priya@example.com',
+        currency: 'USD',
+        authProvider: 'password',
+      }),
+      { merge: true }
+    );
+
+    (GoogleSignin.signIn as jest.Mock).mockResolvedValueOnce({
+      type: 'success',
+      data: { idToken: 'google-id-tok' },
+    });
+    (signInWithCredential as jest.Mock).mockResolvedValueOnce({
+      user: {
+        uid: 'user-1',
+        email: 'priya@gmail.com',
+        displayName: 'Priya Google',
+        photoURL: 'https://example.com/p.png',
+      },
+    });
+    (getDoc as jest.Mock).mockResolvedValueOnce({ exists: () => false });
+
+    const gRes = await signInWithGoogle({ currency: 'EUR' });
+    expect(GoogleSignin.configure).toHaveBeenCalledWith({
+      webClientId: 'web-client-123.apps.googleusercontent.com',
+    });
+    expect(GoogleAuthProvider.credential).toHaveBeenCalledWith('google-id-tok');
+    expect(gRes.profile.currency).toBe('EUR');
+
+    const updated = await updateUserProfile({ currency: 'INR', mobile: '+91 90000 11111' });
+    expect(updated.currency).toBe('INR');
+    expect(updated.mobile).toBe('+91 90000 11111');
   });
 });
