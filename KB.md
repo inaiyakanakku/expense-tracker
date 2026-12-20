@@ -70,10 +70,12 @@ Defined in `src/db/client.ts`:
   - `src/utils/dates.ts`: `getLocalDateStr`, `getLocalYearMonth`, `shiftYearMonth`, `formatYearMonthLabel`, `isValidIsoDate`, `parseLocalDate`, `addDaysToDateStr`, `getLocalDatePlusDays`, `addMonthsClamped`, `getDueStatus`.
   - `src/utils/money.ts`: `formatMoney`, `formatInr` (active-currency aware), `parseAmountToMinor`, `parseRupeesToMinor`, `setActiveCurrencyCode`, `getActiveCurrencyCode`.
   - `src/utils/authErrors.ts`: `formatAuthError` (maps Firebase Auth codes to user-facing messages).
+  - `src/utils/validation.ts`: Shared form validators (`validateEmail`, `validatePassword`, `validateMobile`, `validateBoundedText`, `validateIsoDateField`, `validateIntegerField`, `validateAmountField`).
+  - `src/components/FormErrorBanner.tsx`: Shared inline alert banner rendered across all form screens (works on both Web and Native).
   - `src/utils/scheduleMath.ts`: `computeNextDueDate`, `resolveScheduleTriggerDate`.
 - **Constants & Database:**
   - `src/constants/assetTemplates.ts`: `ASSET_TEMPLATES` (8 presets).
-  - `src/db/client.ts`: `getDb` (SQLite schema v1 + v2 sync migration).
+  - `src/db/client.ts`: `getDb` (SQLite schema v1 + v2 sync migration, plus web OPFS `createSyncAccessHandle` retry, `pagehide`/`beforeunload` close cleanup, and optional `:memory:` fallback).
   - `src/db/syncOutbox.ts`: `enqueueSyncOutbox` (transactional outbox enqueueing).
   - `src/db/seed.ts`: `SYSTEM_CATEGORIES`, `seedDefaultCategories`, `createAssetFromTemplate`.
   - `src/db/repositories/categoryRepo.ts`: `listCategories`, `createCategory`, `deleteCustomCategory` (all enqueue into `sync_outbox`).
@@ -109,6 +111,7 @@ Defined in `src/db/client.ts`:
   - `openspec/specs/`: Baseline specifications for `expense-ledger` (5 requirements), `asset-maintenance` (6 requirements), `offline-firebase-sync` (4 requirements), and `auth-and-currency` (4 requirements).
 - **Tests (`src/__tests__/`):**
   - `datesAndMoney.test.ts`: Month-end clamping, strict calendar date validation, local date arithmetic, integer minor-unit formatting/parsing across currencies (`INR`, `USD`, `EUR`, `GBP`), due date/trigger resolution, and template coverage.
+  - `validation.test.ts`: Unit tests for shared form validators (`validateEmail`, `validatePassword`, `validateMobile`, `validateIsoDateField`, `validateIntegerField`, `validateAmountField`).
   - `expenseRepo.test.ts`: In-memory `node:sqlite` integration tests for minor-unit/date validation, backdated service logs, edit/delete schedule rollback, odometer confirmation override, snooze filtering, and `sync_outbox` enqueueing.
   - `syncService.test.ts`: Offline queuing, online push, remote delta pull, delete tombstone, email profile registration (`signUpWithProfile`), Google Sign-In (`signInWithGoogle`), and `updateUserProfile` tests with mocked Firestore, Auth, GoogleSignin, & NetInfo.
   - `notifications.test.ts`: Notification cancellation/rescheduling and odometer proximity non-spam checks.

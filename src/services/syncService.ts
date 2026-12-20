@@ -179,7 +179,7 @@ async function readLocalProfile(db: SQLiteDatabase, user?: User | null): Promise
     city: cleanOptionalText(city, 100),
     currency,
     theme,
-    photoUrl: cleanOptionalText(localAvatar ?? photoUrl ?? user?.photoURL ?? null, 500),
+    photoUrl: cleanOptionalText(localAvatar ?? photoUrl ?? user?.photoURL ?? null, 250000),
     authProvider: cleanOptionalText(
       authProvider ?? user?.providerData?.[0]?.providerId ?? null,
       40
@@ -217,7 +217,7 @@ async function writeLocalProfile(
     await setMeta(
       db,
       'profile_local_avatar_uri',
-      cleanOptionalText(profile.localAvatarUri, 500)
+      cleanOptionalText(profile.localAvatarUri, 250000)
     );
   }
   if (profile.photoUrl !== undefined) {
@@ -289,7 +289,7 @@ export async function getSyncStatus(): Promise<SyncStatus> {
       displayName: cleanOptionalText(user?.displayName ?? null, 120),
       mobile: null,
       city: null,
-      photoUrl: cleanOptionalText(user?.photoURL ?? null, 500),
+      photoUrl: cleanOptionalText(user?.photoURL ?? null, 250000),
       currency: getActiveCurrencyCode(),
       theme: getAppThemeMode(),
       pendingCount: 0,
@@ -854,7 +854,7 @@ export async function updateUserProfile(updates: {
   if (updates.currency !== undefined) payload.currency = normalizeCurrencyCode(updates.currency);
   if (updates.theme !== undefined) payload.theme = normalizeThemeMode(updates.theme);
   if (updates.localAvatarUri !== undefined) {
-    payload.localAvatarUri = cleanOptionalText(updates.localAvatarUri, 500);
+    payload.localAvatarUri = cleanOptionalText(updates.localAvatarUri, 250000);
   }
 
   await writeLocalProfile(db, payload);

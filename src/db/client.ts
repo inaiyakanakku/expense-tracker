@@ -3,13 +3,67 @@ import * as SQLite from 'expo-sqlite';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbInitPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+let webUnloadHookRegistered = false;
 
-export async function getDb(): Promise<SQLite.SQLiteDatabase> {
+function isWebAccessHandleLockError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.includes('createSyncAccessHandle') ||
+    msg.includes('AccessHandlePoolVFS') ||
+    msg.includes('Access Handles cannot be created')
+  );
+}
+
+async function openWebDbWithRetry(allowMemoryFallback: boolean): Promise<SQLite.SQLiteDatabase> {
+  const delays = [350, 500, 750];
+  let lastError: unknown = null;
+
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      return await SQLite.openDatabaseAsync('asset_expense_ledger.db');
+    } catch (err) {
+      lastError = err;
+      if (!isWebAccessHandleLockError(err) || attempt === delays.length) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+    }
+  }
+
+  if (allowMemoryFallback && isWebAccessHandleLockError(lastError)) {
+    return SQLite.openDatabaseAsync(':memory:');
+  }
+  throw lastError;
+}
+
+function registerWebUnloadCleanup(): void {
+  if (Platform.OS !== 'web' || webUnloadHookRegistered) return;
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  webUnloadHookRegistered = true;
+
+  const closeActiveDb = () => {
+    const active = dbInstance;
+    dbInstance = null;
+    dbInitPromise = null;
+    if (active) {
+      void active.closeAsync().catch(() => {});
+    }
+  };
+  window.addEventListener('pagehide', closeActiveDb);
+  window.addEventListener('beforeunload', closeActiveDb);
+}
+
+export async function getDb(options?: {
+  allowMemoryFallback?: boolean;
+}): Promise<SQLite.SQLiteDatabase> {
   if (dbInstance) return dbInstance;
   if (dbInitPromise) return dbInitPromise;
 
   dbInitPromise = (async () => {
-    const db = await SQLite.openDatabaseAsync('asset_expense_ledger.db');
+    const db =
+      Platform.OS === 'web'
+        ? await openWebDbWithRetry(Boolean(options?.allowMemoryFallback))
+        : await SQLite.openDatabaseAsync('asset_expense_ledger.db');
     await db.execAsync(
       Platform.OS === 'web'
         ? 'PRAGMA foreign_keys = ON;'
@@ -21,6 +75,7 @@ export async function getDb(): Promise<SQLite.SQLiteDatabase> {
 
     await runMigrations(db);
     dbInstance = db;
+    registerWebUnloadCleanup();
     return db;
   })();
 

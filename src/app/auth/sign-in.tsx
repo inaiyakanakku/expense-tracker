@@ -12,10 +12,12 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { isFirebaseConfigured } from '../../services/firebaseClient';
 import { signInWithEmail, signInWithGoogle } from '../../services/syncService';
 import { formatAuthError } from '../../utils/authErrors';
+import { validateEmail, validatePassword } from '../../utils/validation';
 
 export default function SignInScreen() {
   const router = useRouter();
@@ -27,6 +29,7 @@ export default function SignInScreen() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busyMode, setBusyMode] = useState<'email' | 'google' | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   function finishAuth() {
     if (router.canGoBack()) {
@@ -37,28 +40,35 @@ export default function SignInScreen() {
   }
 
   async function handleEmailSignIn() {
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      Alert.alert('Valid email required', 'Enter your registered email address.');
+    setFormError(null);
+    const emailErr = validateEmail(email);
+    if (emailErr) {
+      setFormError(emailErr);
+      Alert.alert('Valid email required', emailErr);
       return;
     }
-    if (password.length < 6) {
-      Alert.alert('Password required', 'Enter your password (at least 6 characters).');
+    const passErr = validatePassword(password, 6);
+    if (passErr) {
+      setFormError(passErr);
+      Alert.alert('Password required', passErr);
       return;
     }
 
     setBusyMode('email');
     try {
-      await signInWithEmail(trimmedEmail, password);
+      await signInWithEmail(email.trim(), password);
       finishAuth();
     } catch (err) {
-      Alert.alert('Sign In Failed', formatAuthError(err, 'Unable to sign in.'));
+      const msg = formatAuthError(err, 'Unable to sign in.');
+      setFormError(msg);
+      Alert.alert('Sign In Failed', msg);
     } finally {
       setBusyMode(null);
     }
   }
 
   async function handleGoogleSignIn() {
+    setFormError(null);
     setBusyMode('google');
     try {
       await signInWithGoogle();
@@ -66,6 +76,7 @@ export default function SignInScreen() {
     } catch (err) {
       const msg = formatAuthError(err, 'Unable to sign in with Google.');
       if (!msg.toLowerCase().includes('cancelled')) {
+        setFormError(msg);
         Alert.alert('Google Sign-In Failed', msg);
       }
     } finally {
@@ -104,6 +115,7 @@ export default function SignInScreen() {
         ) : null}
 
         <View style={styles.card}>
+          <FormErrorBanner message={formError} />
           <Text style={styles.label}>Email</Text>
           <TextInput
             style={styles.input}

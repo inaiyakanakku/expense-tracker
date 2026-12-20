@@ -10,9 +10,15 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { createCustomSchedule } from '../../db/repositories/assetRepo';
 import { ScheduleKind } from '../../types/models';
-import { getLocalDateStr, isValidIsoDate } from '../../utils/dates';
+import { getLocalDateStr } from '../../utils/dates';
+import {
+  validateBoundedText,
+  validateIntegerField,
+  validateIsoDateField,
+} from '../../utils/validation';
 
 const SCHEDULE_KINDS: { key: ScheduleKind; label: string }[] = [
   { key: 'recurring_time', label: 'Recurring Time' },
@@ -36,21 +42,33 @@ export default function NewCustomScheduleScreen() {
   const [lastCompletedOn, setLastCompletedOn] = useState(() => getLocalDateStr());
   const [leadDays, setLeadDays] = useState('15');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   async function handleSave() {
+    setFormError(null);
     if (!params.assetId) {
-      Alert.alert('Missing asset', 'No asset selected for this schedule.');
+      const msg = 'No asset selected for this schedule.';
+      setFormError(msg);
+      Alert.alert('Missing asset', msg);
       return;
     }
 
-    if (!title.trim()) {
-      Alert.alert('Title required', 'Enter a reminder title (e.g., Tyre Replacement).');
+    const titleErr = validateBoundedText(title, 'Schedule title', { required: true, max: 150 });
+    if (titleErr) {
+      setFormError(titleErr);
+      Alert.alert('Title required', titleErr);
       return;
     }
 
-    const parsedLead = Number.parseInt(leadDays.trim() || '15', 10);
-    if (!Number.isFinite(parsedLead) || parsedLead < 0) {
-      Alert.alert('Invalid lead days', 'Enter a non-negative number of reminder lead days.');
+    const { value: parsedLead, error: leadErr } = validateIntegerField(
+      leadDays.trim() || '15',
+      'Lead days',
+      { required: true, min: 0 }
+    );
+    if (leadErr || parsedLead == null) {
+      const msg = leadErr ?? 'Invalid lead days.';
+      setFormError(msg);
+      Alert.alert('Invalid lead days', msg);
       return;
     }
 
@@ -60,34 +78,50 @@ export default function NewCustomScheduleScreen() {
     let lastDate: string | null = null;
 
     if (scheduleKind === 'recurring_time') {
-      months = Number.parseInt(intervalMonths.trim(), 10);
-      if (!Number.isFinite(months) || months <= 0) {
-        Alert.alert('Invalid interval', 'Enter interval months greater than zero.');
+      const monthsRes = validateIntegerField(intervalMonths, 'Interval months', {
+        required: true,
+        min: 1,
+      });
+      if (monthsRes.error || monthsRes.value == null) {
+        const msg = monthsRes.error ?? 'Enter interval months greater than zero.';
+        setFormError(msg);
+        Alert.alert('Invalid interval', msg);
         return;
       }
-      if (intervalKm.trim()) {
-        km = Number.parseInt(intervalKm.trim(), 10);
-        if (!Number.isFinite(km) || km <= 0) {
-          Alert.alert('Invalid km', 'Enter a positive odometer interval or leave blank.');
-          return;
-        }
+      months = monthsRes.value;
+
+      const kmRes = validateIntegerField(intervalKm, 'Odometer interval (km)', { min: 1 });
+      if (kmRes.error) {
+        setFormError(kmRes.error);
+        Alert.alert('Invalid km', kmRes.error);
+        return;
       }
-      if (lastCompletedOn.trim()) {
-        if (!isValidIsoDate(lastCompletedOn.trim())) {
-          Alert.alert('Invalid date', 'Use YYYY-MM-DD for last completed date.');
-          return;
-        }
-        lastDate = lastCompletedOn.trim();
+      km = kmRes.value;
+
+      const lastErr = validateIsoDateField(lastCompletedOn, 'Last Completed Date', false);
+      if (lastErr) {
+        setFormError(lastErr);
+        Alert.alert('Invalid date', lastErr);
+        return;
       }
+      lastDate = lastCompletedOn.trim() || null;
     } else if (scheduleKind === 'recurring_odometer') {
-      km = Number.parseInt(intervalKm.trim(), 10);
-      if (!Number.isFinite(km) || km <= 0) {
-        Alert.alert('Invalid km', 'Enter an odometer interval in km greater than zero.');
+      const kmRes = validateIntegerField(intervalKm, 'Odometer interval (km)', {
+        required: true,
+        min: 1,
+      });
+      if (kmRes.error || kmRes.value == null) {
+        const msg = kmRes.error ?? 'Enter an odometer interval in km greater than zero.';
+        setFormError(msg);
+        Alert.alert('Invalid km', msg);
         return;
       }
+      km = kmRes.value;
     } else if (scheduleKind === 'fixed_date') {
-      if (!isValidIsoDate(fixedDueDate.trim())) {
-        Alert.alert('Invalid due date', 'Use YYYY-MM-DD for the fixed due date.');
+      const fixedErr = validateIsoDateField(fixedDueDate, 'Fixed Due Date', true);
+      if (fixedErr) {
+        setFormError(fixedErr);
+        Alert.alert('Invalid due date', fixedErr);
         return;
       }
       fixedDate = fixedDueDate.trim();
@@ -107,10 +141,9 @@ export default function NewCustomScheduleScreen() {
       });
       router.back();
     } catch (err) {
-      Alert.alert(
-        'Save failed',
-        err instanceof Error ? err.message : 'Unable to save custom schedule.'
-      );
+      const msg = err instanceof Error ? err.message : 'Unable to save custom schedule.';
+      setFormError(msg);
+      Alert.alert('Save failed', msg);
     } finally {
       setSaving(false);
     }
@@ -119,6 +152,7 @@ export default function NewCustomScheduleScreen() {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <FormErrorBanner message={formError} />
         {params.assetName ? (
           <Text style={styles.assetHeading}>For {params.assetName}</Text>
         ) : null}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
 import { getDb } from '../db/client';
 import { seedDefaultCategories } from '../db/seed';
@@ -61,35 +62,39 @@ export default function RootLayout() {
     [router]
   );
 
-  useEffect(() => {
-    let active = true;
-
-    (async () => {
+  const initializeLedger = useCallback(
+    async (allowMemoryFallback = false) => {
       try {
-        await getDb();
+        await getDb({ allowMemoryFallback });
         await seedDefaultCategories();
         await Promise.all([loadSavedCurrencyPreference(), loadSavedThemePreference()]);
-
-        if (!active) return;
         setIsReady(true);
 
         if (Platform.OS !== 'web') {
           reconcileUpcomingSchedulesSweep(90).catch(() => {});
           const initialResponse = await Notifications.getLastNotificationResponseAsync();
-          if (active && initialResponse) {
+          if (initialResponse) {
             setTimeout(() => routeFromNotificationResponse(initialResponse), 100);
           }
         }
       } catch (err) {
-        if (!active) return;
         setBootError(err instanceof Error ? err.message : 'Failed to initialize local database.');
       }
-    })();
+    },
+    [routeFromNotificationResponse]
+  );
 
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      if (active) {
+        await initializeLedger(false);
+      }
+    })();
     return () => {
       active = false;
     };
-  }, [routeFromNotificationResponse]);
+  }, [initializeLedger]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -117,10 +122,43 @@ export default function RootLayout() {
   }, [isReady]);
 
   if (bootError) {
+    const isOpfsLock =
+      bootError.includes('createSyncAccessHandle') ||
+      bootError.includes('AccessHandlePoolVFS') ||
+      bootError.includes('Access Handles');
+
     return (
       <View style={styles.centered}>
-        <Text style={styles.errorTitle}>Startup Error</Text>
-        <Text style={styles.errorBody}>{bootError}</Text>
+        <Text style={styles.errorTitle}>
+          {isOpfsLock ? 'Database Open in Another Tab' : 'Startup Error'}
+        </Text>
+        <Text style={styles.errorBody}>
+          {isOpfsLock
+            ? 'Another browser tab is currently using the local SQLite database. Close any other tab for this app and tap Retry, or continue in temporary memory mode.'
+            : bootError}
+        </Text>
+        <View style={styles.errorActions}>
+          <Pressable
+            style={styles.retryBtn}
+            onPress={() => {
+              setBootError(null);
+              void initializeLedger(false);
+            }}
+          >
+            <Text style={styles.retryBtnText}>Retry</Text>
+          </Pressable>
+          {isOpfsLock && Platform.OS === 'web' ? (
+            <Pressable
+              style={styles.fallbackBtn}
+              onPress={() => {
+                setBootError(null);
+                void initializeLedger(true);
+              }}
+            >
+              <Text style={styles.fallbackBtnText}>Use Temporary Memory Mode</Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     );
   }
@@ -141,6 +179,21 @@ export default function RootLayout() {
         headerTintColor: theme.colors.text,
         headerTitleStyle: { fontWeight: '700' },
         contentStyle: { backgroundColor: theme.colors.bg },
+        headerLeft: ({ canGoBack }) => (
+          <Pressable
+            accessibilityLabel="Go back"
+            style={styles.headerBackBtn}
+            onPress={() => {
+              if (canGoBack || router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace('/(tabs)');
+              }
+            }}
+          >
+            <Ionicons name="arrow-back" size={22} color={theme.colors.text} />
+          </Pressable>
+        ),
       }}
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -227,5 +280,39 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#7F1D1D',
     textAlign: 'center',
+    maxWidth: 420,
+    lineHeight: 19,
+  },
+  errorActions: {
+    marginTop: 16,
+    gap: 10,
+    alignItems: 'center',
+  },
+  retryBtn: {
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+    borderRadius: 10,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  fallbackBtn: {
+    backgroundColor: '#E2E8F0',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  fallbackBtnText: {
+    color: '#0F172A',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  headerBackBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    marginRight: 6,
   },
 });

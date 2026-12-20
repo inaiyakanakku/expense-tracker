@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,6 +24,7 @@ import {
   updateUserProfile,
 } from '../services/syncService';
 import { ThemeMode, radii, shadows, spacing } from '../theme/tokens';
+import { validateBoundedText, validateMobile } from '../utils/validation';
 
 const THEME_MODES: { key: ThemeMode; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
   { key: 'system', label: 'System', icon: 'phone-portrait-outline' },
@@ -43,6 +45,7 @@ export default function SettingsScreen() {
   const [currency, setCurrency] = useState<CurrencyCode>('INR');
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     let initialized = false;
@@ -59,6 +62,14 @@ export default function SettingsScreen() {
     });
   }, []);
 
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => {
+      setFeedback(null);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
   async function handleThemeSelect(mode: ThemeMode) {
     try {
       await updateUserProfile({ theme: mode });
@@ -68,15 +79,20 @@ export default function SettingsScreen() {
   }
 
   async function handlePickAvatar() {
+    setFeedback(null);
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!perm.granted) {
-        Alert.alert('Permission needed', 'Allow photo library access to pick a profile photo.');
-        return;
+      if (Platform.OS !== 'web') {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          const msg = 'Allow photo library access to pick a profile photo.';
+          setFeedback({ kind: 'err', text: msg });
+          Alert.alert('Permission needed', msg);
+          return;
+        }
       }
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        allowsEditing: true,
+        allowsEditing: Platform.OS !== 'web',
         aspect: [1, 1],
         quality: 0.7,
       });
@@ -89,8 +105,11 @@ export default function SettingsScreen() {
       if (previousUri && previousUri !== savedUri) {
         deleteLocalAvatarFile(previousUri);
       }
+      setFeedback({ kind: 'ok', text: 'Profile photo updated.' });
     } catch (err) {
-      Alert.alert('Photo failed', err instanceof Error ? err.message : 'Unable to save photo.');
+      const msg = err instanceof Error ? err.message : 'Unable to save photo.';
+      setFeedback({ kind: 'err', text: msg });
+      Alert.alert('Photo failed', msg);
     }
   }
 
@@ -99,9 +118,30 @@ export default function SettingsScreen() {
     setAvatarUri(null);
     await updateUserProfile({ localAvatarUri: null });
     deleteLocalAvatarFile(previousUri);
+    setFeedback({ kind: 'ok', text: 'Profile photo removed.' });
   }
 
   async function handleSaveSettings() {
+    setFeedback(null);
+    const nameErr = validateBoundedText(name, 'Full name', { max: 120 });
+    if (nameErr) {
+      setFeedback({ kind: 'err', text: nameErr });
+      Alert.alert('Invalid name', nameErr);
+      return;
+    }
+    const mobileErr = validateMobile(mobile, false);
+    if (mobileErr) {
+      setFeedback({ kind: 'err', text: mobileErr });
+      Alert.alert('Invalid mobile', mobileErr);
+      return;
+    }
+    const cityErr = validateBoundedText(city, 'City', { max: 100 });
+    if (cityErr) {
+      setFeedback({ kind: 'err', text: cityErr });
+      Alert.alert('Invalid city', cityErr);
+      return;
+    }
+
     setSaving(true);
     try {
       await updateUserProfile({
@@ -110,9 +150,12 @@ export default function SettingsScreen() {
         city,
         currency,
       });
+      setFeedback({ kind: 'ok', text: 'Personal information and preferences saved.' });
       Alert.alert('Saved', 'Your personal information and preferences have been updated.');
     } catch (err) {
-      Alert.alert('Save failed', err instanceof Error ? err.message : 'Unable to save settings.');
+      const msg = err instanceof Error ? err.message : 'Unable to save settings.';
+      setFeedback({ kind: 'err', text: msg });
+      Alert.alert('Save failed', msg);
     } finally {
       setSaving(false);
     }
@@ -129,6 +172,26 @@ export default function SettingsScreen() {
       ]}
     >
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Appearance</Text>
+      {feedback ? (
+        <View
+          style={[
+            styles.feedbackBanner,
+            {
+              backgroundColor: feedback.kind === 'ok' ? colors.accentSoft : colors.dangerBg,
+              borderColor: feedback.kind === 'ok' ? colors.accentBorder : colors.dangerBorder,
+            },
+          ]}
+        >
+          <Text
+            style={[
+              styles.feedbackText,
+              { color: feedback.kind === 'ok' ? colors.accentStrong : colors.dangerText },
+            ]}
+          >
+            {feedback.text}
+          </Text>
+        </View>
+      ) : null}
       <View
         style={[
           styles.card,
@@ -435,4 +498,12 @@ const styles = StyleSheet.create({
   secondaryBtnText: { fontSize: 13, fontWeight: '700' },
   authRow: { flexDirection: 'row', gap: 8 },
   halfBtn: { flex: 1 },
+  feedbackBanner: {
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+  },
+  feedbackText: { fontSize: 13, fontWeight: '600' },
 });

@@ -10,11 +10,18 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { ASSET_TEMPLATES } from '../../constants/assetTemplates';
 import { createAssetFromTemplate } from '../../db/seed';
 import { useCurrency } from '../../hooks/useCurrency';
 import { addMonthsClamped, getLocalDateStr, isValidIsoDate } from '../../utils/dates';
-import { parseRupeesToMinor } from '../../utils/money';
+import {
+  validateAmountField,
+  validateBoundedText,
+  validateIntegerField,
+  validateIsoDateField,
+  validateMobile,
+} from '../../utils/validation';
 
 export default function AddAssetScreen() {
   const router = useRouter();
@@ -37,6 +44,7 @@ export default function AddAssetScreen() {
   const [vendorName, setVendorName] = useState('');
   const [vendorPhone, setVendorPhone] = useState('');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const activeTemplate = useMemo(
     () => ASSET_TEMPLATES.find((t) => t.assetType === selectedType) ?? ASSET_TEMPLATES[0],
@@ -61,45 +69,62 @@ export default function AddAssetScreen() {
   }
 
   async function handleSave() {
+    setFormError(null);
     const resolvedName = customName.trim() || activeTemplate.label;
-    if (!resolvedName) {
-      Alert.alert('Name required', 'Enter an asset name such as Hall AC or Commuter Scooter.');
+    const nameErr = validateBoundedText(resolvedName, 'Display name', {
+      required: true,
+      max: 150,
+    });
+    if (nameErr) {
+      setFormError(nameErr);
+      Alert.alert('Name required', nameErr);
       return;
     }
 
-    const priceMinor = purchasePriceRupees.trim()
-      ? parseRupeesToMinor(purchasePriceRupees)
-      : 0;
-    if (priceMinor == null) {
-      Alert.alert('Invalid price', 'Enter a valid purchase price in rupees.');
+    const { minor: priceMinor, error: priceErr } = validateAmountField(
+      purchasePriceRupees,
+      { allowZero: true }
+    );
+    if (priceErr) {
+      setFormError(priceErr);
+      Alert.alert('Invalid price', priceErr);
       return;
     }
 
-    const trimmedPurchase = purchaseDate.trim();
-    if (trimmedPurchase && !isValidIsoDate(trimmedPurchase)) {
-      Alert.alert('Invalid purchase date', 'Use YYYY-MM-DD format for purchase date.');
+    const purchaseErr = validateIsoDateField(purchaseDate, 'Purchase Date', false);
+    if (purchaseErr) {
+      setFormError(purchaseErr);
+      Alert.alert('Invalid purchase date', purchaseErr);
       return;
     }
 
-    const trimmedWarranty = warrantyExpiresOn.trim();
-    if (trimmedWarranty && !isValidIsoDate(trimmedWarranty)) {
-      Alert.alert('Invalid warranty date', 'Use YYYY-MM-DD format for warranty end date.');
+    const warrantyErr = validateIsoDateField(warrantyExpiresOn, 'Warranty Ends', false);
+    if (warrantyErr) {
+      setFormError(warrantyErr);
+      Alert.alert('Invalid warranty date', warrantyErr);
       return;
     }
 
-    const trimmedLastService = lastServicedOn.trim();
-    if (trimmedLastService && !isValidIsoDate(trimmedLastService)) {
-      Alert.alert('Invalid service date', 'Use YYYY-MM-DD format for last serviced date.');
+    const lastServiceErr = validateIsoDateField(lastServicedOn, 'Last Serviced Date', false);
+    if (lastServiceErr) {
+      setFormError(lastServiceErr);
+      Alert.alert('Invalid service date', lastServiceErr);
       return;
     }
 
-    const parsedOdo =
-      activeTemplate.tracksOdometer && odometerKm.trim()
-        ? Number.parseInt(odometerKm.trim(), 10)
-        : undefined;
+    const { value: parsedOdo, error: odoErr } = activeTemplate.tracksOdometer
+      ? validateIntegerField(odometerKm, 'Odometer', { min: 0 })
+      : { value: null, error: null };
+    if (odoErr) {
+      setFormError(odoErr);
+      Alert.alert('Invalid odometer', odoErr);
+      return;
+    }
 
-    if (parsedOdo != null && (!Number.isFinite(parsedOdo) || parsedOdo < 0)) {
-      Alert.alert('Invalid odometer', 'Enter a valid odometer reading in km.');
+    const phoneErr = validateMobile(vendorPhone, false);
+    if (phoneErr) {
+      setFormError(phoneErr);
+      Alert.alert('Invalid phone', phoneErr);
       return;
     }
 
@@ -111,17 +136,19 @@ export default function AddAssetScreen() {
         brand: brand.trim() || undefined,
         model: model.trim() || undefined,
         identifierCode: identifierCode.trim() || undefined,
-        purchaseDate: trimmedPurchase || undefined,
+        purchaseDate: purchaseDate.trim() || undefined,
         purchasePriceMinor: priceMinor,
-        warrantyExpiresOn: trimmedWarranty || undefined,
-        currentOdometerKm: parsedOdo,
-        lastServicedOn: trimmedLastService || undefined,
+        warrantyExpiresOn: warrantyExpiresOn.trim() || undefined,
+        currentOdometerKm: parsedOdo ?? undefined,
+        lastServicedOn: lastServicedOn.trim() || undefined,
         serviceVendorName: vendorName.trim() || undefined,
         serviceVendorPhone: vendorPhone.trim() || undefined,
       });
       router.back();
     } catch (err) {
-      Alert.alert('Save failed', err instanceof Error ? err.message : 'Unable to save asset.');
+      const msg = err instanceof Error ? err.message : 'Unable to save asset.';
+      setFormError(msg);
+      Alert.alert('Save failed', msg);
     } finally {
       setSaving(false);
     }
@@ -130,6 +157,7 @@ export default function AddAssetScreen() {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <FormErrorBanner message={formError} />
         <Text style={styles.sectionTitle}>1. Choose Preset Type</Text>
         <View style={styles.wrapRow}>
           {ASSET_TEMPLATES.map((tpl) => {

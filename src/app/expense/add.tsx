@@ -12,6 +12,7 @@ import {
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
@@ -41,8 +42,14 @@ import {
   saveCompressedReceipt,
 } from '../../services/attachments';
 import { ExpenseType } from '../../types/models';
-import { getLocalDateStr, isValidIsoDate } from '../../utils/dates';
+import { getLocalDateStr } from '../../utils/dates';
 import { parseRupeesToMinor } from '../../utils/money';
+import {
+  validateAmountField,
+  validateBoundedText,
+  validateIntegerField,
+  validateIsoDateField,
+} from '../../utils/validation';
 
 const ASSET_EXPENSE_TYPES: {
   key: Exclude<ExpenseType, 'general'>;
@@ -108,6 +115,7 @@ export default function AddExpenseScreen() {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingEdit, setIsLoadingEdit] = useState(isEditing);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -235,22 +243,26 @@ export default function AddExpenseScreen() {
   }
 
   async function handleAddCustomCategory() {
-    const trimmed = newCategoryName.trim();
-    if (!trimmed) {
-      Alert.alert('Category name', 'Enter a name for the new category.');
+    setFormError(null);
+    const catErr = validateBoundedText(newCategoryName, 'Category name', {
+      required: true,
+      max: 100,
+    });
+    if (catErr) {
+      setFormError(catErr);
+      Alert.alert('Category name', catErr);
       return;
     }
     try {
-      const created = await createCategory(trimmed);
+      const created = await createCategory(newCategoryName.trim());
       setCategories((prev) => [...prev, created]);
       setSelectedCategoryId(created.id);
       setNewCategoryName('');
       setShowNewCategoryInput(false);
     } catch (err) {
-      Alert.alert(
-        'Failed to add category',
-        err instanceof Error ? err.message : 'Unable to create category.'
-      );
+      const msg = err instanceof Error ? err.message : 'Unable to create category.';
+      setFormError(msg);
+      Alert.alert('Failed to add category', msg);
     }
   }
 
@@ -302,23 +314,29 @@ export default function AddExpenseScreen() {
   }
 
   async function handleSave() {
-    const amountMinor = parseRupeesToMinor(amountInput);
-    if (amountMinor == null || amountMinor <= 0) {
-      Alert.alert('Enter amount', 'Please enter a valid expense amount greater than zero.');
+    setFormError(null);
+    const { error: amtErr } = validateAmountField(amountInput, { required: true });
+    if (amtErr) {
+      setFormError(amtErr);
+      Alert.alert('Enter amount', amtErr);
       return;
     }
 
-    const trimmedDate = expenseDate.trim();
-    if (!isValidIsoDate(trimmedDate)) {
-      Alert.alert('Invalid date', 'Enter a valid calendar date in YYYY-MM-DD format.');
+    const dateErr = validateIsoDateField(expenseDate, 'Expense Date', true);
+    if (dateErr) {
+      setFormError(dateErr);
+      Alert.alert('Invalid date', dateErr);
       return;
     }
 
-    const parsedOdometer =
-      odometerInput.trim().length > 0 ? Number.parseInt(odometerInput.trim(), 10) : null;
-
-    if (parsedOdometer != null && (!Number.isFinite(parsedOdometer) || parsedOdometer < 0)) {
-      Alert.alert('Invalid odometer', 'Enter a valid positive odometer reading in km.');
+    const { value: parsedOdometer, error: odoErr } = validateIntegerField(
+      odometerInput,
+      'Odometer',
+      { min: 0 }
+    );
+    if (odoErr) {
+      setFormError(odoErr);
+      Alert.alert('Invalid odometer', odoErr);
       return;
     }
 
@@ -399,6 +417,7 @@ export default function AddExpenseScreen() {
     <View style={[styles.container, { backgroundColor: themeColors.bg }]}>
       <Stack.Screen options={{ title: isEditing ? 'Edit Expense' : 'Add Expense' }} />
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <FormErrorBanner message={formError} />
         <View
           style={[
             styles.amountCard,

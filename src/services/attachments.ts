@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
@@ -113,6 +114,24 @@ function ensureAvatarsDirectory(): Directory {
 }
 
 export async function saveCompressedAvatar(sourceUri: string): Promise<string> {
+  if (Platform.OS === 'web') {
+    try {
+      const context = ImageManipulator.manipulate(sourceUri);
+      const rendered = await context.resize({ width: 320 }).renderAsync();
+      const saved = await rendered.saveAsync({
+        compress: 0.7,
+        format: SaveFormat.JPEG,
+        base64: true,
+      });
+      if (saved.base64) {
+        return `data:image/jpeg;base64,${saved.base64}`;
+      }
+      return saved.uri || sourceUri;
+    } catch {
+      return sourceUri;
+    }
+  }
+
   const avatarsDir = ensureAvatarsDirectory();
   const context = ImageManipulator.manipulate(sourceUri);
   const rendered = await context.resize({ width: 400 }).renderAsync();
@@ -129,6 +148,7 @@ export async function saveCompressedAvatar(sourceUri: string): Promise<string> {
 }
 
 export function deleteLocalAvatarFile(localUri: string | null | undefined): void {
+  if (Platform.OS === 'web') return;
   try {
     const avatarsDirUri = getAvatarsDirectory().uri;
     if (!localUri || !localUri.startsWith(avatarsDirUri)) return;

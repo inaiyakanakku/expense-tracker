@@ -12,12 +12,19 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { CurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/currencies';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { isFirebaseConfigured } from '../../services/firebaseClient';
 import { signInWithGoogle, signUpWithProfile } from '../../services/syncService';
 import { formatAuthError } from '../../utils/authErrors';
 import { getActiveCurrencyCode } from '../../utils/money';
+import {
+  validateBoundedText,
+  validateEmail,
+  validateMobile,
+  validatePassword,
+} from '../../utils/validation';
 
 export default function SignUpScreen() {
   const router = useRouter();
@@ -32,6 +39,7 @@ export default function SignUpScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [currency, setCurrency] = useState<CurrencyCode>(() => getActiveCurrencyCode());
   const [busyMode, setBusyMode] = useState<'email' | 'google' | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   function finishAuth() {
     if (router.canGoBack()) {
@@ -42,45 +50,59 @@ export default function SignUpScreen() {
   }
 
   async function handleSignUp() {
-    const trimmedName = name.trim();
-    const trimmedMobile = mobile.trim();
-    const trimmedEmail = email.trim();
-
-    if (!trimmedName) {
-      Alert.alert('Name required', 'Enter your full name.');
+    setFormError(null);
+    const nameErr = validateBoundedText(name, 'Full name', { required: true, min: 2, max: 120 });
+    if (nameErr) {
+      setFormError(nameErr);
+      Alert.alert('Name required', nameErr);
       return;
     }
-    if (!trimmedMobile || trimmedMobile.replace(/\D/g, '').length < 7) {
-      Alert.alert('Mobile required', 'Enter a valid mobile number (at least 7 digits).');
+    const mobileErr = validateMobile(mobile, true);
+    if (mobileErr) {
+      setFormError(mobileErr);
+      Alert.alert('Mobile required', mobileErr);
       return;
     }
-    if (!trimmedEmail || !trimmedEmail.includes('@') || !trimmedEmail.includes('.')) {
-      Alert.alert('Valid email required', 'Enter a valid email address.');
+    const emailErr = validateEmail(email);
+    if (emailErr) {
+      setFormError(emailErr);
+      Alert.alert('Valid email required', emailErr);
       return;
     }
-    if (password.length < 6) {
-      Alert.alert('Weak password', 'Password must be at least 6 characters long.');
+    const passErr = validatePassword(password, 6);
+    if (passErr) {
+      setFormError(passErr);
+      Alert.alert('Weak password', passErr);
       return;
     }
 
     setBusyMode('email');
     try {
       await signUpWithProfile({
-        name: trimmedName,
-        mobile: trimmedMobile,
-        email: trimmedEmail,
+        name: name.trim(),
+        mobile: mobile.trim(),
+        email: email.trim(),
         password,
         currency,
       });
       finishAuth();
     } catch (err) {
-      Alert.alert('Sign Up Failed', formatAuthError(err, 'Unable to create account.'));
+      const msg = formatAuthError(err, 'Unable to create account.');
+      setFormError(msg);
+      Alert.alert('Sign Up Failed', msg);
     } finally {
       setBusyMode(null);
     }
   }
 
   async function handleGoogleSignUp() {
+    setFormError(null);
+    const mobileErr = validateMobile(mobile, false);
+    if (mobileErr) {
+      setFormError(mobileErr);
+      Alert.alert('Invalid mobile', mobileErr);
+      return;
+    }
     setBusyMode('google');
     try {
       await signInWithGoogle({
@@ -91,6 +113,7 @@ export default function SignUpScreen() {
     } catch (err) {
       const msg = formatAuthError(err, 'Unable to sign up with Google.');
       if (!msg.toLowerCase().includes('cancelled')) {
+        setFormError(msg);
         Alert.alert('Google Sign-Up Failed', msg);
       }
     } finally {
@@ -128,6 +151,7 @@ export default function SignUpScreen() {
         ) : null}
 
         <View style={styles.card}>
+          <FormErrorBanner message={formError} />
           <Text style={styles.label}>Full Name</Text>
           <TextInput
             style={styles.input}

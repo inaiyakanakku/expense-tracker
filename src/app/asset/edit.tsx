@@ -10,10 +10,16 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { getAssetDetailBundle, updateAssetDetails } from '../../db/repositories/assetRepo';
 import { useCurrency } from '../../hooks/useCurrency';
-import { isValidIsoDate } from '../../utils/dates';
-import { parseRupeesToMinor } from '../../utils/money';
+import {
+  validateAmountField,
+  validateBoundedText,
+  validateIntegerField,
+  validateIsoDateField,
+  validateMobile,
+} from '../../utils/validation';
 
 export default function EditAssetScreen() {
   const router = useRouter();
@@ -33,6 +39,7 @@ export default function EditAssetScreen() {
   const [vendorPhone, setVendorPhone] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -68,36 +75,51 @@ export default function EditAssetScreen() {
 
   async function handleSave() {
     if (!id) return;
-    if (!name.trim()) {
-      Alert.alert('Name required', 'Enter a display name for this asset.');
+    setFormError(null);
+    const nameErr = validateBoundedText(name, 'Display name', { required: true, max: 150 });
+    if (nameErr) {
+      setFormError(nameErr);
+      Alert.alert('Name required', nameErr);
       return;
     }
 
-    const priceMinor = purchasePriceRupees.trim()
-      ? parseRupeesToMinor(purchasePriceRupees)
-      : 0;
-    if (priceMinor == null) {
-      Alert.alert('Invalid price', 'Enter a valid purchase price in rupees.');
+    const { minor: priceMinor, error: priceErr } = validateAmountField(
+      purchasePriceRupees,
+      { allowZero: true }
+    );
+    if (priceErr) {
+      setFormError(priceErr);
+      Alert.alert('Invalid price', priceErr);
       return;
     }
 
-    const trimmedPurchase = purchaseDate.trim();
-    if (trimmedPurchase && !isValidIsoDate(trimmedPurchase)) {
-      Alert.alert('Invalid purchase date', 'Use YYYY-MM-DD format.');
+    const purchaseErr = validateIsoDateField(purchaseDate, 'Purchase Date', false);
+    if (purchaseErr) {
+      setFormError(purchaseErr);
+      Alert.alert('Invalid purchase date', purchaseErr);
       return;
     }
 
-    const trimmedWarranty = warrantyExpiresOn.trim();
-    if (trimmedWarranty && !isValidIsoDate(trimmedWarranty)) {
-      Alert.alert('Invalid warranty date', 'Use YYYY-MM-DD format.');
+    const warrantyErr = validateIsoDateField(warrantyExpiresOn, 'Warranty Ends', false);
+    if (warrantyErr) {
+      setFormError(warrantyErr);
+      Alert.alert('Invalid warranty date', warrantyErr);
       return;
     }
 
-    const parsedOdo = odometerKm.trim()
-      ? Number.parseInt(odometerKm.trim(), 10)
-      : null;
-    if (parsedOdo != null && (!Number.isFinite(parsedOdo) || parsedOdo < 0)) {
-      Alert.alert('Invalid odometer', 'Enter a valid positive odometer reading.');
+    const { value: parsedOdo, error: odoErr } = validateIntegerField(odometerKm, 'Odometer', {
+      min: 0,
+    });
+    if (odoErr) {
+      setFormError(odoErr);
+      Alert.alert('Invalid odometer', odoErr);
+      return;
+    }
+
+    const phoneErr = validateMobile(vendorPhone, false);
+    if (phoneErr) {
+      setFormError(phoneErr);
+      Alert.alert('Invalid phone', phoneErr);
       return;
     }
 
@@ -109,16 +131,18 @@ export default function EditAssetScreen() {
         brand: brand.trim() || null,
         model: model.trim() || null,
         identifierCode: identifierCode.trim() || null,
-        purchaseDate: trimmedPurchase || null,
+        purchaseDate: purchaseDate.trim() || null,
         purchasePriceMinor: priceMinor,
-        warrantyExpiresOn: trimmedWarranty || null,
+        warrantyExpiresOn: warrantyExpiresOn.trim() || null,
         currentOdometerKm: parsedOdo,
         serviceVendorName: vendorName.trim() || null,
         serviceVendorPhone: vendorPhone.trim() || null,
       });
       router.back();
     } catch (err) {
-      Alert.alert('Update failed', err instanceof Error ? err.message : 'Unable to update asset.');
+      const msg = err instanceof Error ? err.message : 'Unable to update asset.';
+      setFormError(msg);
+      Alert.alert('Update failed', msg);
     } finally {
       setSaving(false);
     }
@@ -127,6 +151,7 @@ export default function EditAssetScreen() {
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <FormErrorBanner message={formError} />
         <Text style={styles.label}>Display Name</Text>
         <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Asset name" />
 
