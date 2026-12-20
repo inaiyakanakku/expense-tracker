@@ -420,6 +420,27 @@ export default function SettingsScreen() {
           </View>
         )}
       </View>
+
+      <View
+        style={[
+          styles.brandFooterCard,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <View style={styles.brandFooterBadge}>
+          <Image
+            source={require('../../assets/images/spendcare-logo.png')}
+            style={styles.brandFooterLogo}
+            resizeMode="contain"
+          />
+        </View>
+        <View style={styles.brandFooterTextCol}>
+          <Text style={[styles.brandFooterTitle, { color: colors.text }]}>SpendCare</Text>
+          <Text style={[styles.brandFooterSub, { color: colors.textMuted }]}>
+            Expense & Asset Maintenance Tracker • v1.0.0
+          </Text>
+        </View>
+      </View>
     </ScrollView>
   );
 }
@@ -506,4 +527,37 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   feedbackText: { fontSize: 13, fontWeight: '600' },
+  brandFooterCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    marginTop: 4,
+  },
+  brandFooterBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#F2F7FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 4,
+  },
+  brandFooterLogo: {
+    width: 36,
+    height: 36,
+  },
+  brandFooterTextCol: {
+    flex: 1,
+  },
+  brandFooterTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  brandFooterSub: {
+    fontSize: 12,
+    marginTop: 2,
+  },
 });

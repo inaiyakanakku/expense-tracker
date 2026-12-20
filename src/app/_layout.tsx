@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Notifications from 'expo-notifications';
@@ -166,8 +166,16 @@ export default function RootLayout() {
   if (!isReady) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color="#0D9488" />
-        <Text style={styles.loadingText}>Preparing ledger...</Text>
+        <View style={styles.splashLogoWrap}>
+          <Image
+            source={require('../../assets/images/spendcare-logo.png')}
+            style={styles.splashLogo}
+            resizeMode="contain"
+          />
+        </View>
+        <Text style={styles.splashBrand}>SpendCare</Text>
+        <ActivityIndicator size="small" color="#0D9488" style={{ marginTop: 14 }} />
+        <Text style={styles.loadingText}>Preparing your ledger...</Text>
       </View>
     );
   }
@@ -309,6 +317,26 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 13,
     fontWeight: '600',
+  },
+  splashLogoWrap: {
+    width: 96,
+    height: 96,
+    borderRadius: 24,
+    backgroundColor: '#F2F7FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+    marginBottom: 12,
+  },
+  splashLogo: {
+    width: 76,
+    height: 76,
+  },
+  splashBrand: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: -0.3,
   },
   headerBackBtn: {
     paddingHorizontal: 8,

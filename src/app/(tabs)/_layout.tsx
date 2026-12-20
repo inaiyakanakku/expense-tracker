@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -30,6 +30,22 @@ function TabIcon({
         size={20}
         color={focused ? colors.accentStrong : colors.textMuted}
       />
+    </View>
+  );
+}
+
+function BrandHeaderTitle({ title }: { title: string }) {
+  const { colors } = useAppTheme();
+  return (
+    <View style={styles.brandHeader}>
+      <View style={styles.logoBadge}>
+        <Image
+          source={require('../../../assets/images/spendcare-logo.png')}
+          style={styles.logoImg}
+          resizeMode="contain"
+        />
+      </View>
+      <Text style={[styles.brandHeaderText, { color: colors.text }]}>{title}</Text>
     </View>
   );
 }
@@ -74,7 +90,8 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Ledger',
+          title: 'SpendCare',
+          headerTitle: () => <BrandHeaderTitle title="SpendCare" />,
           tabBarLabel: 'Ledger',
           tabBarIcon: ({ focused }) => (
             <TabIcon focused={focused} activeName="wallet" inactiveName="wallet-outline" />
@@ -85,6 +102,7 @@ export default function TabsLayout() {
         name="assets"
         options={{
           title: 'Assets',
+          headerTitle: () => <BrandHeaderTitle title="Assets" />,
           tabBarLabel: 'Assets',
           tabBarIcon: ({ focused }) => (
             <TabIcon
@@ -99,6 +117,7 @@ export default function TabsLayout() {
         name="insights"
         options={{
           title: 'Insights',
+          headerTitle: () => <BrandHeaderTitle title="Insights" />,
           tabBarLabel: 'Insights',
           tabBarIcon: ({ focused }) => (
             <TabIcon
@@ -114,6 +133,29 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
+  brandHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  logoBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    backgroundColor: '#F2F7FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 2,
+  },
+  logoImg: {
+    width: 28,
+    height: 28,
+  },
+  brandHeaderText: {
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
   iconWrap: {
     paddingHorizontal: 14,
     paddingVertical: 3,
