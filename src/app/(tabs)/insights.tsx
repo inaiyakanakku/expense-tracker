@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Image,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,10 +11,12 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { CurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/currencies';
 import { getAssetsWithOwnershipStats, getDueSoonSchedules } from '../../db/repositories/assetRepo';
 import { CategorySpendRow, getMonthlyCategorySpend } from '../../db/repositories/expenseRepo';
 import { useCurrency } from '../../hooks/useCurrency';
+import { useAppTheme } from '../../hooks/useAppTheme';
 import {
   exportExpensesCsv,
   exportFullBackupJson,
@@ -27,13 +30,21 @@ import {
   syncNow,
   updateUserProfile,
 } from '../../services/syncService';
+import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
 import { formatAuthError } from '../../utils/authErrors';
-import { getLocalDatePlusDays, getLocalDateStr, getLocalYearMonth } from '../../utils/dates';
+import {
+  getDueStatus,
+  getLocalDatePlusDays,
+  getLocalDateStr,
+  getLocalYearMonth,
+  shiftYearMonth,
+} from '../../utils/dates';
 import { formatMoney } from '../../utils/money';
 
 export default function InsightsScreen() {
   const router = useRouter();
   const currency = useCurrency();
+  const { colors: themeColors } = useAppTheme();
   const [yearMonth, setYearMonth] = useState(() => getLocalYearMonth());
 
   const [categoryRows, setCategoryRows] = useState<CategorySpendRow[]>([]);
@@ -57,7 +68,10 @@ export default function InsightsScreen() {
     email: null,
     displayName: null,
     mobile: null,
+    city: null,
+    photoUrl: null,
     currency: currency.code,
+    theme: 'system',
     pendingCount: 0,
     lastSyncedAt: null,
     lastError: null,
@@ -77,13 +91,11 @@ export default function InsightsScreen() {
   }, [currency.code, editingProfile]);
 
   const loadInsights = useCallback(async () => {
-    const currentYearMonth = getLocalYearMonth();
     const todayStr = getLocalDateStr();
     const horizonDate = getLocalDatePlusDays(45);
-    setYearMonth(currentYearMonth);
 
     const [catBreakdown, assetsStats, upcomingRows] = await Promise.all([
-      getMonthlyCategorySpend(currentYearMonth),
+      getMonthlyCategorySpend(yearMonth),
       getAssetsWithOwnershipStats(),
       getDueSoonSchedules(horizonDate, 500, todayStr),
     ]);
@@ -104,7 +116,7 @@ export default function InsightsScreen() {
 
     setRepairWatch(flagged);
     setQueue(upcomingRows);
-  }, []);
+  }, [yearMonth]);
 
   useFocusEffect(
     useCallback(() => {
@@ -249,15 +261,27 @@ export default function InsightsScreen() {
     [categoryRows]
   );
 
+  const totalCategoryMinor = useMemo(
+    () => categoryRows.reduce((sum, r) => sum + r.total_minor, 0),
+    [categoryRows]
+  );
+  const isCurrentMonth = yearMonth === getLocalYearMonth();
+  const userInitial = (syncStatus.displayName || syncStatus.email || 'U')
+    .trim()
+    .charAt(0)
+    .toUpperCase();
+
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: themeColors.bg }]}
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
-      <Text style={styles.heading}>Insights & Reminders</Text>
+      <Text style={[styles.heading, { color: themeColors.text }]}>Insights & Reminders</Text>
 
-      <Text style={styles.sectionTitle}>Repair-vs-Replace Watch</Text>
+      <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+        Repair-vs-Replace Watch
+      </Text>
       {repairWatch.length === 0 ? (
         <View style={styles.card}>
           <Text style={styles.muted}>
@@ -282,17 +306,47 @@ export default function InsightsScreen() {
         ))
       )}
 
-      <Text style={styles.sectionTitle}>Spending by Category ({yearMonth})</Text>
-      <View style={styles.card}>
+      <View style={styles.sectionHeaderRow}>
+        <Text style={styles.sectionTitle}>Spending by Category ({yearMonth})</Text>
+        <View style={styles.monthStepper}>
+          <Pressable
+            accessibilityLabel="Previous month"
+            style={styles.monthBtn}
+            onPress={() => setYearMonth((m) => shiftYearMonth(m, -1))}
+          >
+            <Ionicons name="chevron-back" size={14} color={colors.textSecondary} />
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Next month"
+            disabled={isCurrentMonth}
+            style={[styles.monthBtn, isCurrentMonth && styles.monthBtnDisabled]}
+            onPress={() => setYearMonth((m) => shiftYearMonth(m, 1))}
+          >
+            <Ionicons
+              name="chevron-forward"
+              size={14}
+              color={isCurrentMonth ? colors.textSubtle : colors.textSecondary}
+            />
+          </Pressable>
+        </View>
+      </View>
+      <View style={[styles.card, shadows.card]}>
         {categoryRows.length === 0 ? (
           <Text style={styles.muted}>Log expenses this month to see category breakdowns.</Text>
         ) : (
           categoryRows.map((row) => {
             const widthPct = Math.max(4, Math.round((row.total_minor / maxCategoryMinor) * 100));
+            const sharePct =
+              totalCategoryMinor > 0
+                ? Math.round((row.total_minor / totalCategoryMinor) * 100)
+                : 0;
             return (
               <View key={row.category_name ?? 'other'} style={styles.barBlock}>
                 <View style={styles.barHeader}>
-                  <Text style={styles.barLabel}>{row.category_name ?? 'Other'}</Text>
+                  <Text style={styles.barLabel}>
+                    {row.category_name ?? 'Other'}{' '}
+                    <Text style={styles.barSharePct}>({sharePct}%)</Text>
+                  </Text>
                   <Text style={styles.barValue}>{formatMoney(row.total_minor)}</Text>
                 </View>
                 <View style={styles.track}>
@@ -310,29 +364,48 @@ export default function InsightsScreen() {
           <Text style={styles.muted}>No upcoming maintenance or renewal alerts in this window.</Text>
         </View>
       ) : (
-        queue.map((item) => (
-          <Pressable
-            key={item.schedule_id}
-            style={styles.queueRow}
-            onPress={() =>
-              router.push({
-                pathname: '/expense/add',
-                params: {
-                  preselectedAssetId: item.asset_id,
-                  preselectedScheduleId: item.schedule_id,
-                },
-              })
-            }
-          >
-            <View style={styles.queueLeft}>
-              <Text style={styles.queueTitle}>
-                {item.asset_name} · {item.title}
-              </Text>
-              <Text style={styles.queueDate}>Due: {item.next_due_date ?? 'Mileage threshold'}</Text>
-            </View>
-            <Text style={styles.queueCta}>Log →</Text>
-          </Pressable>
-        ))
+        queue.map((item) => {
+          const dueStatus = getDueStatus(item.next_due_date);
+          const isUrgent =
+            dueStatus?.kind === 'overdue' || dueStatus?.kind === 'due_today';
+          return (
+            <Pressable
+              key={item.schedule_id}
+              style={styles.queueRow}
+              onPress={() =>
+                router.push({
+                  pathname: '/expense/add',
+                  params: {
+                    preselectedAssetId: item.asset_id,
+                    preselectedScheduleId: item.schedule_id,
+                  },
+                })
+              }
+            >
+              <View style={styles.queueLeft}>
+                <Text style={styles.queueTitle}>
+                  {item.asset_name} · {item.title}
+                </Text>
+                <View style={styles.queueMetaRow}>
+                  <Text style={styles.queueDate}>
+                    Due: {item.next_due_date ?? 'Mileage threshold'}
+                  </Text>
+                  {dueStatus ? (
+                    <Text
+                      style={[
+                        styles.queueStatusText,
+                        isUrgent ? styles.queueStatusUrgent : styles.queueStatusSoon,
+                      ]}
+                    >
+                      {dueStatus.label}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+              <Text style={styles.queueCta}>Log →</Text>
+            </Pressable>
+          );
+        })
       )}
 
       <Text style={styles.sectionTitle}>Cloud Sync (Firebase)</Text>
@@ -368,16 +441,28 @@ export default function InsightsScreen() {
           </Text>
         ) : syncStatus.uid ? (
           <View style={styles.backupActions}>
-            <Text style={styles.signedInText}>
-              Signed in as{' '}
-              {syncStatus.displayName
-                ? `${syncStatus.displayName} (${syncStatus.email ?? syncStatus.uid})`
-                : syncStatus.email ?? syncStatus.uid}
-            </Text>
-            <Text style={styles.profileMeta}>
-              Mobile: {syncStatus.mobile ?? 'Not added'} · Currency:{' '}
-              {syncStatus.currency ?? currency.code}
-            </Text>
+            <View style={styles.profileHeader}>
+              {syncStatus.photoUrl ? (
+                <Image source={{ uri: syncStatus.photoUrl }} style={styles.avatarPhoto} />
+              ) : (
+                <View style={styles.avatarCircle}>
+                  <Text style={styles.avatarText}>{userInitial}</Text>
+                </View>
+              )}
+              <View style={styles.profileInfo}>
+                <Text style={styles.signedInText}>
+                  Signed in as{' '}
+                  {syncStatus.displayName
+                    ? `${syncStatus.displayName} (${syncStatus.email ?? syncStatus.uid})`
+                    : syncStatus.email ?? syncStatus.uid}
+                </Text>
+                <Text style={styles.profileMeta}>
+                  Mobile: {syncStatus.mobile ?? 'Not added'}
+                  {syncStatus.city ? ` · ${syncStatus.city}` : ''} · Currency:{' '}
+                  {syncStatus.currency ?? currency.code}
+                </Text>
+              </View>
+            </View>
             {syncStatus.lastError ? (
               <Text style={styles.syncErrorText}>Last error: {syncStatus.lastError}</Text>
             ) : null}
@@ -571,126 +656,177 @@ export default function InsightsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  content: { padding: 16, paddingBottom: 40 },
-  heading: { fontSize: 20, fontWeight: '700', color: '#0F172A', marginBottom: 12 },
+  container: { flex: 1, backgroundColor: colors.bg },
+  content: { padding: spacing.lg, paddingBottom: 44 },
+  heading: { fontSize: 22, fontWeight: '800', color: colors.text, marginBottom: spacing.md },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: spacing.sm,
+    marginBottom: spacing.sm,
+  },
   sectionTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0F172A',
-    marginTop: 8,
-    marginBottom: 8,
+    color: colors.text,
+    marginTop: spacing.sm,
+    marginBottom: spacing.sm,
   },
+  monthStepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  monthBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthBtnDisabled: { opacity: 0.45 },
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 12,
+    borderColor: colors.border,
+    marginBottom: spacing.md,
   },
   alertCard: {
-    backgroundColor: '#FEF2F2',
-    borderRadius: 14,
+    backgroundColor: colors.dangerBg,
+    borderRadius: radii.lg,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: colors.dangerBorder,
     marginBottom: 10,
   },
-  alertTitle: { fontSize: 13, fontWeight: '700', color: '#991B1B' },
+  alertTitle: { fontSize: 13, fontWeight: '700', color: colors.dangerText },
   alertSub: { fontSize: 12, color: '#7F1D1D', marginTop: 4 },
-  muted: { fontSize: 13, color: '#64748B' },
-  barBlock: { marginBottom: 12 },
-  barHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
+  muted: { fontSize: 13, color: colors.textMuted },
+  barBlock: { marginBottom: spacing.md },
+  barHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 5 },
   barLabel: { fontSize: 13, fontWeight: '600', color: '#1E293B' },
-  barValue: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  track: { height: 8, backgroundColor: '#E2E8F0', borderRadius: 6, overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: '#0D9488', borderRadius: 6 },
+  barSharePct: { fontSize: 12, fontWeight: '500', color: colors.textMuted },
+  barValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.text,
+    fontVariant: [...tabularNums],
+  },
+  track: { height: 8, backgroundColor: colors.border, borderRadius: 6, overflow: 'hidden' },
+  fill: { height: '100%', backgroundColor: colors.accent, borderRadius: 6 },
   queueRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 8,
+    borderColor: colors.border,
+    marginBottom: spacing.sm,
   },
   queueLeft: { flex: 1, paddingRight: 10 },
-  queueTitle: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
-  queueDate: { fontSize: 12, color: '#64748B', marginTop: 2 },
-  queueCta: { fontSize: 13, fontWeight: '700', color: '#0D9488' },
+  queueTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
+  queueMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
+  queueDate: { fontSize: 12, color: colors.textMuted },
+  queueStatusText: {
+    fontSize: 10,
+    fontWeight: '700',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+  },
+  queueStatusUrgent: { backgroundColor: colors.dangerBg, color: colors.dangerText },
+  queueStatusSoon: { backgroundColor: colors.accentSoft, color: colors.accentStrong },
+  queueCta: { fontSize: 13, fontWeight: '700', color: colors.accent },
   syncHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: spacing.sm,
     marginBottom: 10,
     flexWrap: 'wrap',
   },
-  statusPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
-  statusOnline: { backgroundColor: '#CCFBF1' },
-  statusOffline: { backgroundColor: '#FEF3C7' },
+  statusPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radii.pill },
+  statusOnline: { backgroundColor: colors.accentSoft },
+  statusOffline: { backgroundColor: colors.warningSoft },
   statusPillText: { fontSize: 11, fontWeight: '700' },
-  statusOnlineText: { color: '#0F766E' },
-  statusOfflineText: { color: '#92400E' },
-  syncMeta: { fontSize: 11, color: '#475569', flex: 1 },
-  signedInText: { fontSize: 13, fontWeight: '600', color: '#0F172A', marginBottom: 2 },
-  profileMeta: { fontSize: 12, color: '#475569', marginBottom: 4 },
-  syncErrorText: { fontSize: 12, color: '#991B1B', marginBottom: 4 },
-  profileEditor: { gap: 8, marginTop: 4, marginBottom: 4 },
-  twoActionRow: { flexDirection: 'row', gap: 8 },
+  statusOnlineText: { color: colors.accentStrong },
+  statusOfflineText: { color: colors.warningText },
+  syncMeta: { fontSize: 11, color: colors.textSecondary, flex: 1 },
+  profileHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
+  avatarCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: radii.pill,
+    backgroundColor: colors.heroBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarPhoto: {
+    width: 38,
+    height: 38,
+    borderRadius: radii.pill,
+  },
+  avatarText: { color: colors.textOnDark, fontSize: 15, fontWeight: '800' },
+  profileInfo: { flex: 1 },
+  signedInText: { fontSize: 13, fontWeight: '700', color: colors.text, marginBottom: 2 },
+  profileMeta: { fontSize: 12, color: colors.textSecondary },
+  syncErrorText: { fontSize: 12, color: colors.dangerText, marginBottom: 4 },
+  profileEditor: { gap: spacing.sm, marginTop: 4, marginBottom: 4 },
+  twoActionRow: { flexDirection: 'row', gap: spacing.sm },
   halfBtn: { flex: 1 },
   googleQuickBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    backgroundColor: '#FFFFFF',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
     paddingVertical: 11,
   },
   googleBadge: { fontSize: 15, fontWeight: '800', color: '#EA4335' },
-  googleQuickBtnText: { color: '#0F172A', fontSize: 13, fontWeight: '700' },
+  googleQuickBtnText: { color: colors.text, fontSize: 13, fontWeight: '700' },
   currencyLabel: { fontSize: 12, fontWeight: '700', color: '#334155', marginTop: 4 },
   currencyRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   currencyChip: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: '#F8FAFC',
+    borderRadius: radii.pill,
+    backgroundColor: colors.surfaceMuted,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: colors.borderStrong,
   },
-  currencyChipActive: { backgroundColor: '#0F172A', borderColor: '#0F172A' },
+  currencyChipActive: { backgroundColor: colors.heroBg, borderColor: colors.heroBg },
   currencyChipText: { fontSize: 11, fontWeight: '600', color: '#334155' },
-  currencyChipTextActive: { color: '#FFFFFF', fontWeight: '700' },
+  currencyChipTextActive: { color: colors.textOnDark, fontWeight: '700' },
   authInput: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: colors.surfaceMuted,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
     paddingHorizontal: 12,
     paddingVertical: 9,
     fontSize: 14,
-    color: '#0F172A',
+    color: colors.text,
   },
-  backupSub: { fontSize: 12, color: '#475569', marginBottom: 8, lineHeight: 18 },
-  backupActions: { gap: 8 },
+  backupSub: { fontSize: 12, color: colors.textSecondary, marginBottom: 8, lineHeight: 18 },
+  backupActions: { gap: spacing.sm },
   backupBtnPrimary: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.heroBg,
     paddingVertical: 12,
-    borderRadius: 10,
+    borderRadius: radii.md,
     alignItems: 'center',
   },
-  backupBtnPrimaryText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  backupBtnPrimaryText: { color: colors.textOnDark, fontSize: 13, fontWeight: '700' },
   backupBtnSecondary: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceTint,
     paddingVertical: 12,
-    borderRadius: 10,
+    borderRadius: radii.md,
     alignItems: 'center',
   },
-  backupBtnSecondaryText: { color: '#0F172A', fontSize: 13, fontWeight: '700' },
+  backupBtnSecondaryText: { color: colors.text, fontSize: 13, fontWeight: '700' },
 });

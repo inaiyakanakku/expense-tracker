@@ -1,10 +1,11 @@
 import * as Crypto from 'expo-crypto';
+import type { SQLiteDatabase } from 'expo-sqlite';
 import { getDb } from '../client';
 import { enqueueSyncOutbox } from '../syncOutbox';
 import { ScheduleKind } from '../../types/models';
 import { computeNextDueDate } from '../../services/notifications';
 import { scheduleBackgroundSync } from '../../services/syncService';
-import { getLocalDatePlusDays, getLocalDateStr } from '../../utils/dates';
+import { getLocalDatePlusDays, getLocalDateStr, isValidIsoDate } from '../../utils/dates';
 import { syncScheduleNotificationsById } from './scheduleRepo';
 
 export interface ActiveAssetOption {
@@ -127,6 +128,70 @@ export async function getAssetDetailBundle(assetId: string): Promise<AssetDetail
   };
 }
 
+export async function syncWarrantyScheduleForAsset(
+  db: SQLiteDatabase,
+  assetId: string,
+  warrantyExpiresOn: string | null | undefined,
+  nowIso: string
+): Promise<string | null> {
+  const existing = await db.getFirstAsync<{
+    id: string;
+    fixed_due_date: string | null;
+    is_active: number;
+  }>(
+    `SELECT id, fixed_due_date, is_active
+     FROM maintenance_schedules
+     WHERE asset_id = ? AND schedule_kind = 'fixed_date' AND title = 'Warranty Expiry'
+     LIMIT 1`,
+    [assetId]
+  );
+
+  const validDate =
+    warrantyExpiresOn && isValidIsoDate(warrantyExpiresOn) ? warrantyExpiresOn : null;
+
+  if (validDate) {
+    if (existing) {
+      await db.runAsync(
+        `UPDATE maintenance_schedules
+         SET fixed_due_date = ?,
+             next_due_date = ?,
+             lead_days = 30,
+             is_active = 1,
+             snoozed_until = CASE WHEN fixed_due_date = ? THEN snoozed_until ELSE NULL END,
+             updated_at = ?
+         WHERE id = ?`,
+        [validDate, validDate, validDate, nowIso, existing.id]
+      );
+      await enqueueSyncOutbox(db, 'schedules', existing.id, 'upsert', nowIso);
+      return existing.id;
+    }
+
+    const scheduleId = Crypto.randomUUID();
+    await db.runAsync(
+      `INSERT INTO maintenance_schedules (
+        id, asset_id, title, schedule_kind, fixed_due_date, lead_days,
+        next_due_date, notification_ids_json, is_active, updated_at
+      ) VALUES (?, ?, 'Warranty Expiry', 'fixed_date', ?, 30, ?, '[]', 1, ?)`,
+      [scheduleId, assetId, validDate, validDate, nowIso]
+    );
+    await enqueueSyncOutbox(db, 'schedules', scheduleId, 'upsert', nowIso);
+    return scheduleId;
+  }
+
+  if (existing && existing.is_active === 1) {
+    await db.runAsync(
+      `UPDATE maintenance_schedules
+       SET is_active = 0, updated_at = ?
+       WHERE id = ?`,
+      [nowIso, existing.id]
+    );
+    await enqueueSyncOutbox(db, 'schedules', existing.id, 'upsert', nowIso);
+    return existing.id;
+  }
+
+  return null;
+}
+
 export async function updateAssetDetails(input: UpdateAssetInput): Promise<void> {
   const trimmedName = input.name.trim();
   if (!trimmedName) {
@@ -138,6 +203,7 @@ export async function updateAssetDetails(input: UpdateAssetInput): Promise<void>
 
   const db = await getDb();
   const nowIso = new Date().toISOString();
+  let warrantyScheduleId: string | null = null;
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(
@@ -170,8 +236,17 @@ export async function updateAssetDetails(input: UpdateAssetInput): Promise<void>
       ]
     );
     await enqueueSyncOutbox(db, 'assets', input.id, 'upsert', nowIso);
+    warrantyScheduleId = await syncWarrantyScheduleForAsset(
+      db,
+      input.id,
+      input.warrantyExpiresOn ?? null,
+      nowIso
+    );
   });
 
+  if (warrantyScheduleId) {
+    await syncScheduleNotificationsById(warrantyScheduleId);
+  }
   if (input.currentOdometerKm != null) {
     const odoSchedules = await db.getAllAsync<{ id: string }>(
       `SELECT id FROM maintenance_schedules
@@ -440,4 +515,102 @@ export async function snoozeScheduleByDays(
   await syncScheduleNotificationsById(scheduleId);
   scheduleBackgroundSync();
   return snoozeTo;
+}
+
+export async function markScheduleServiced(
+  scheduleId: string,
+  completedOn: string = getLocalDateStr(),
+  odometerKm?: number | null
+): Promise<void> {
+  if (!isValidIsoDate(completedOn)) {
+    throw new Error('completedOn must be a valid YYYY-MM-DD calendar date.');
+  }
+  if (odometerKm != null && (!Number.isInteger(odometerKm) || odometerKm < 0)) {
+    throw new Error('odometerKm must be a non-negative integer.');
+  }
+
+  const db = await getDb();
+  const nowIso = new Date().toISOString();
+
+  await db.withTransactionAsync(async () => {
+    const schedule = await db.getFirstAsync<{
+      id: string;
+      asset_id: string;
+      asset_name: string;
+      current_odometer_km: number | null;
+      title: string;
+      schedule_kind: ScheduleKind;
+      interval_months: number | null;
+      interval_km: number | null;
+      fixed_due_date: string | null;
+      lead_days: number;
+      last_completed_on: string | null;
+      is_active: number;
+    }>(
+      `SELECT ms.id, ms.asset_id, a.name AS asset_name, a.current_odometer_km,
+              ms.title, ms.schedule_kind, ms.interval_months, ms.interval_km,
+              ms.fixed_due_date, ms.lead_days, ms.last_completed_on, ms.is_active
+       FROM maintenance_schedules ms
+       JOIN assets a ON a.id = ms.asset_id
+       WHERE ms.id = ?`,
+      [scheduleId]
+    );
+
+    if (!schedule) {
+      throw new Error('Schedule not found.');
+    }
+
+    if (odometerKm != null) {
+      await db.runAsync(
+        `UPDATE assets
+         SET current_odometer_km = MAX(COALESCE(current_odometer_km, 0), ?),
+             updated_at = ?
+         WHERE id = ?`,
+        [odometerKm, nowIso, schedule.asset_id]
+      );
+      await enqueueSyncOutbox(db, 'assets', schedule.asset_id, 'upsert', nowIso);
+    }
+
+    const shouldAdvance =
+      !schedule.last_completed_on || completedOn >= schedule.last_completed_on;
+
+    if (shouldAdvance) {
+      const nextDueDate = computeNextDueDate(
+        {
+          id: schedule.id,
+          assetId: schedule.asset_id,
+          assetName: schedule.asset_name,
+          title: schedule.title,
+          scheduleKind: schedule.schedule_kind,
+          intervalMonths: schedule.interval_months,
+          intervalKm: schedule.interval_km,
+          fixedDueDate: schedule.fixed_due_date,
+          leadDays: schedule.lead_days,
+          lastCompletedOn: completedOn,
+          isActive: Boolean(schedule.is_active),
+        },
+        completedOn
+      );
+
+      const baseKm = odometerKm ?? schedule.current_odometer_km ?? null;
+      const nextDueKm =
+        schedule.interval_km != null && baseKm != null ? baseKm + schedule.interval_km : null;
+
+      await db.runAsync(
+        `UPDATE maintenance_schedules
+         SET last_completed_on = ?,
+             last_odometer_km = COALESCE(?, last_odometer_km),
+             next_due_date = ?,
+             next_due_km = COALESCE(?, next_due_km),
+             snoozed_until = NULL,
+             updated_at = ?
+         WHERE id = ?`,
+        [completedOn, odometerKm ?? null, nextDueDate, nextDueKm, nowIso, scheduleId]
+      );
+      await enqueueSyncOutbox(db, 'schedules', scheduleId, 'upsert', nowIso);
+    }
+  });
+
+  await syncScheduleNotificationsById(scheduleId, { triggerOdometerAlert: true });
+  scheduleBackgroundSync();
 }

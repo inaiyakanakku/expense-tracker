@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -8,10 +8,25 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { getAssetTypeIcon } from '../../constants/uiIcons';
 import { getAssetsWithOwnershipStats } from '../../db/repositories/assetRepo';
 import { useCurrency } from '../../hooks/useCurrency';
-import { getLocalDateStr } from '../../utils/dates';
+import { useAppTheme } from '../../hooks/useAppTheme';
+import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
+import { getLocalDatePlusDays, getLocalDateStr } from '../../utils/dates';
 import { formatInr } from '../../utils/money';
+
+type AssetFilter = 'all' | 'appliances' | 'vehicles' | 'warranty_expiring';
+
+const ASSET_FILTERS: { key: AssetFilter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'appliances', label: 'Appliances' },
+  { key: 'vehicles', label: 'Vehicles' },
+  { key: 'warranty_expiring', label: 'Warranty Expiring' },
+];
+
+const VEHICLE_TYPES = new Set(['vehicle_2w', 'vehicle_4w']);
 
 interface AssetSummaryRow {
   id: string;
@@ -41,7 +56,9 @@ function getWarrantyStatus(warrantyExpiresOn: string | null): {
 export default function AssetsHubScreen() {
   const router = useRouter();
   useCurrency();
+  const { colors: themeColors } = useAppTheme();
   const [assets, setAssets] = useState<AssetSummaryRow[]>([]);
+  const [activeFilter, setActiveFilter] = useState<AssetFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
 
   const loadAssets = useCallback(async () => {
@@ -70,34 +87,118 @@ export default function AssetsHubScreen() {
     }
   }
 
+  const portfolioTotals = useMemo(() => {
+    return assets.reduce(
+      (acc, item) => {
+        acc.running += item.total_running_minor;
+        acc.totalCost += item.purchase_price_minor + item.total_running_minor;
+        return acc;
+      },
+      { running: 0, totalCost: 0 }
+    );
+  }, [assets]);
+
+  const filteredAssets = useMemo(() => {
+    const todayStr = getLocalDateStr();
+    const expiryHorizon = getLocalDatePlusDays(60);
+    return assets.filter((item) => {
+      if (activeFilter === 'appliances') return !VEHICLE_TYPES.has(item.asset_type);
+      if (activeFilter === 'vehicles') return VEHICLE_TYPES.has(item.asset_type);
+      if (activeFilter === 'warranty_expiring') {
+        return (
+          item.warranty_expires_on != null &&
+          item.warranty_expires_on >= todayStr &&
+          item.warranty_expires_on <= expiryHorizon
+        );
+      }
+      return true;
+    });
+  }, [activeFilter, assets]);
+
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: themeColors.bg }]}>
       <FlatList
-        data={assets}
+        data={filteredAssets}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         ListHeaderComponent={
-          <View style={styles.headerRow}>
-            <View style={styles.headerText}>
-              <Text style={styles.heading}>Vehicles & Appliances</Text>
-              <Text style={styles.subHeading}>
-                Track running costs, warranties, and upcoming services
-              </Text>
+          <View>
+            <View style={styles.headerRow}>
+              <View style={styles.headerText}>
+                <Text style={[styles.heading, { color: themeColors.text }]}>
+                  Vehicles & Appliances
+                </Text>
+                <Text style={[styles.subHeading, { color: themeColors.textMuted }]}>
+                  Track running costs, warranties, and upcoming services
+                </Text>
+              </View>
+              <Pressable
+                style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
+                onPress={() => router.push('/asset/new')}
+              >
+                <Text style={styles.addBtnText}>+ Add Asset</Text>
+              </Pressable>
             </View>
-            <Pressable style={styles.addBtn} onPress={() => router.push('/asset/new')}>
-              <Text style={styles.addBtnText}>+ Add Asset</Text>
-            </Pressable>
+
+            {assets.length > 0 ? (
+              <View style={[styles.summaryStrip, shadows.card]}>
+                <View style={styles.summaryCell}>
+                  <Text style={styles.summaryLabel}>Tracked</Text>
+                  <Text style={styles.summaryVal}>{assets.length}</Text>
+                </View>
+                <View style={styles.summaryDivider} />
+                <View style={styles.summaryCell}>
+                  <Text style={styles.summaryLabel}>Running Spend</Text>
+                  <Text style={styles.summaryVal}>{formatInr(portfolioTotals.running)}</Text>
+                </View>
+                <View style={styles.summaryDivider} />
+                <View style={styles.summaryCell}>
+                  <Text style={styles.summaryLabel}>Portfolio TCO</Text>
+                  <Text style={styles.summaryVal}>{formatInr(portfolioTotals.totalCost)}</Text>
+                </View>
+              </View>
+            ) : null}
+
+            {assets.length > 0 ? (
+              <View style={styles.filterRow}>
+                {ASSET_FILTERS.map((f) => {
+                  const selected = activeFilter === f.key;
+                  return (
+                    <Pressable
+                      key={f.key}
+                      style={[styles.filterChip, selected && styles.filterChipActive]}
+                      onPress={() => setActiveFilter(f.key)}
+                    >
+                      <Text
+                        style={[
+                          styles.filterChipText,
+                          selected && styles.filterChipTextActive,
+                        ]}
+                      >
+                        {f.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
         }
         ListEmptyComponent={
-          <View style={styles.emptyCard}>
+          <View style={[styles.emptyCard, shadows.card]}>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="car-sport-outline" size={28} color={colors.accentStrong} />
+            </View>
             <Text style={styles.emptyTitle}>No assets tracked yet</Text>
             <Text style={styles.emptyBody}>
               Add a scooter, car, split AC, RO purifier, or inverter using a preset template to
               auto-schedule service reminders.
             </Text>
-            <Pressable style={styles.primaryCta} onPress={() => router.push('/asset/new')}>
+            <Pressable
+              style={({ pressed }) => [styles.primaryCta, pressed && styles.pressed]}
+              onPress={() => router.push('/asset/new')}
+            >
               <Text style={styles.primaryCtaText}>Add Your First Asset</Text>
             </Pressable>
           </View>
@@ -108,15 +209,29 @@ export default function AssetsHubScreen() {
 
           return (
             <Pressable
-              style={styles.card}
+              style={({ pressed }) => [
+                styles.card,
+                shadows.card,
+                { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+                pressed && styles.pressed,
+              ]}
               onPress={() =>
                 router.push({ pathname: '/asset/[id]', params: { id: item.id } })
               }
             >
               <View style={styles.cardTop}>
+                <View style={styles.assetIconBox}>
+                  <Ionicons
+                    name={getAssetTypeIcon(item.asset_type)}
+                    size={20}
+                    color={colors.accentStrong}
+                  />
+                </View>
                 <View style={styles.cardTitleBlock}>
-                  <Text style={styles.assetName}>{item.name}</Text>
-                  <Text style={styles.assetType}>{item.asset_type.replace('_', ' ')}</Text>
+                  <Text style={[styles.assetName, { color: themeColors.text }]}>{item.name}</Text>
+                  <Text style={[styles.assetType, { color: themeColors.textMuted }]}>
+                    {item.asset_type.replace('_', ' ')}
+                  </Text>
                 </View>
                 <View
                   style={[
@@ -167,89 +282,156 @@ export default function AssetsHubScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  listContent: { padding: 16, paddingBottom: 40 },
+  container: { flex: 1, backgroundColor: colors.bg },
+  listContent: { padding: spacing.lg, paddingBottom: 40 },
+  pressed: { opacity: 0.85 },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
     gap: 10,
   },
   headerText: { flex: 1 },
-  heading: { fontSize: 20, fontWeight: '700', color: '#0F172A' },
-  subHeading: { fontSize: 12, color: '#64748B', marginTop: 2 },
+  heading: { fontSize: 20, fontWeight: '800', color: colors.text },
+  subHeading: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
   addBtn: {
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.heroBg,
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: 10,
+    borderRadius: radii.md,
   },
-  addBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 16,
+  addBtnText: { color: colors.textOnDark, fontSize: 13, fontWeight: '700' },
+  summaryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.heroBg,
+    borderRadius: radii.lg,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+    marginBottom: 14,
+  },
+  summaryCell: { flex: 1, alignItems: 'center' },
+  summaryDivider: { width: 1, height: 28, backgroundColor: colors.heroSurface },
+  summaryLabel: { fontSize: 11, color: colors.textOnDarkMuted },
+  summaryVal: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: colors.textOnDark,
+    marginTop: 2,
+    fontVariant: [...tabularNums],
+  },
+  filterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 14,
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 12,
+    borderColor: colors.borderStrong,
+  },
+  filterChipActive: {
+    backgroundColor: colors.heroBg,
+    borderColor: colors.heroBg,
+  },
+  filterChipText: { fontSize: 12, fontWeight: '600', color: colors.textSecondary },
+  filterChipTextActive: { color: colors.textOnDark, fontWeight: '700' },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: spacing.md,
   },
   cardTop: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    gap: 8,
+    alignItems: 'center',
+    gap: 10,
     marginBottom: 12,
   },
+  assetIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: radii.md,
+    backgroundColor: colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   cardTitleBlock: { flex: 1 },
-  assetName: { fontSize: 16, fontWeight: '700', color: '#0F172A' },
-  assetType: { fontSize: 12, color: '#64748B', textTransform: 'capitalize', marginTop: 2 },
-  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-  badgeActive: { backgroundColor: '#CCFBF1' },
-  badgeNeutral: { backgroundColor: '#F1F5F9' },
+  assetName: { fontSize: 16, fontWeight: '700', color: colors.text },
+  assetType: {
+    fontSize: 12,
+    color: colors.textMuted,
+    textTransform: 'capitalize',
+    marginTop: 1,
+  },
+  badge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: radii.sm },
+  badgeActive: { backgroundColor: colors.accentSoft },
+  badgeNeutral: { backgroundColor: colors.surfaceTint },
   badgeText: { fontSize: 11, fontWeight: '600' },
-  badgeTextActive: { color: '#0F766E' },
-  badgeTextNeutral: { color: '#475569' },
+  badgeTextActive: { color: colors.accentStrong },
+  badgeTextNeutral: { color: colors.textSecondary },
   metricsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radii.md,
     padding: 10,
     marginBottom: 10,
   },
   metricBox: { flex: 1 },
-  metricLabel: { fontSize: 11, color: '#64748B' },
-  metricValue: { fontSize: 14, fontWeight: '700', color: '#0F172A', marginTop: 2 },
+  metricLabel: { fontSize: 11, color: colors.textMuted },
+  metricValue: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.text,
+    marginTop: 2,
+    fontVariant: [...tabularNums],
+  },
   cardFooter: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  breakdownHint: { fontSize: 11, color: '#475569', flex: 1, paddingRight: 8 },
-  openLink: { fontSize: 12, fontWeight: '700', color: '#0D9488' },
+  breakdownHint: { fontSize: 11, color: colors.textSecondary, flex: 1, paddingRight: 8 },
+  openLink: { fontSize: 12, fontWeight: '700', color: colors.accent },
   emptyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
     padding: 24,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     alignItems: 'center',
     marginTop: 12,
   },
-  emptyTitle: { fontSize: 16, fontWeight: '700', color: '#0F172A', marginBottom: 6 },
+  emptyIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: radii.pill,
+    backgroundColor: colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  emptyTitle: { fontSize: 16, fontWeight: '700', color: colors.text, marginBottom: 6 },
   emptyBody: {
     fontSize: 13,
-    color: '#64748B',
+    color: colors.textMuted,
     textAlign: 'center',
     lineHeight: 19,
     marginBottom: 16,
   },
   primaryCta: {
-    backgroundColor: '#0D9488',
+    backgroundColor: colors.accent,
     paddingHorizontal: 18,
     paddingVertical: 12,
-    borderRadius: 10,
+    borderRadius: radii.md,
   },
-  primaryCtaText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  primaryCtaText: { color: colors.textOnDark, fontSize: 14, fontWeight: '700' },
 });

@@ -13,6 +13,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/currencies';
+import { useAppTheme } from '../../hooks/useAppTheme';
 import { isFirebaseConfigured } from '../../services/firebaseClient';
 import { signInWithGoogle, signUpWithProfile } from '../../services/syncService';
 import { formatAuthError } from '../../utils/authErrors';
@@ -21,6 +22,7 @@ import { getActiveCurrencyCode } from '../../utils/money';
 export default function SignUpScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { colors: themeColors } = useAppTheme();
   const firebaseReady = isFirebaseConfigured();
 
   const [name, setName] = useState('');
@@ -98,7 +100,7 @@ export default function SignUpScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: themeColors.bg }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView

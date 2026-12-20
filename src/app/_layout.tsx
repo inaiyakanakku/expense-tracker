@@ -4,9 +4,11 @@ import { Stack, useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { getDb } from '../db/client';
 import { seedDefaultCategories } from '../db/seed';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { reconcileUpcomingSchedulesSweep } from '../services/reconcileSweep';
 import {
   loadSavedCurrencyPreference,
+  loadSavedThemePreference,
   startSyncListeners,
   syncNow,
 } from '../services/syncService';
@@ -25,6 +27,7 @@ if (Platform.OS !== 'web') {
 
 export default function RootLayout() {
   const router = useRouter();
+  const theme = useAppTheme();
   const [isReady, setIsReady] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const lastHandledResponseId = useRef<string | null>(null);
@@ -65,7 +68,7 @@ export default function RootLayout() {
       try {
         await getDb();
         await seedDefaultCategories();
-        await loadSavedCurrencyPreference();
+        await Promise.all([loadSavedCurrencyPreference(), loadSavedThemePreference()]);
 
         if (!active) return;
         setIsReady(true);
@@ -134,10 +137,10 @@ export default function RootLayout() {
   return (
     <Stack
       screenOptions={{
-        headerStyle: { backgroundColor: '#FFFFFF' },
-        headerTintColor: '#0F172A',
+        headerStyle: { backgroundColor: theme.colors.surface },
+        headerTintColor: theme.colors.text,
         headerTitleStyle: { fontWeight: '700' },
-        contentStyle: { backgroundColor: '#F8FAFC' },
+        contentStyle: { backgroundColor: theme.colors.bg },
       }}
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
@@ -186,6 +189,13 @@ export default function RootLayout() {
         name="auth/sign-up"
         options={{
           title: 'Create Account',
+          presentation: 'modal',
+        }}
+      />
+      <Stack.Screen
+        name="settings"
+        options={{
+          title: 'Settings',
           presentation: 'modal',
         }}
       />

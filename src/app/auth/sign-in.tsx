@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppTheme } from '../../hooks/useAppTheme';
 import { isFirebaseConfigured } from '../../services/firebaseClient';
 import { signInWithEmail, signInWithGoogle } from '../../services/syncService';
 import { formatAuthError } from '../../utils/authErrors';
@@ -19,6 +20,7 @@ import { formatAuthError } from '../../utils/authErrors';
 export default function SignInScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { colors: themeColors } = useAppTheme();
   const firebaseReady = isFirebaseConfigured();
 
   const [email, setEmail] = useState('');
@@ -73,7 +75,7 @@ export default function SignInScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: themeColors.bg }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView

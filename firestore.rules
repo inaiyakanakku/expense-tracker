@@ -14,6 +14,8 @@ rules_version = '2';
 //     - mobile: string | null (optional/nullable, 0-30 chars)
 //     - email: string | null (optional/nullable, valid email <= 320 chars)
 //     - currency: string | null (optional/nullable, in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'])
+//     - city: string | null (optional/nullable, 0-100 chars)
+//     - theme: string | null (optional/nullable, in ['system', 'light', 'dark'])
 //     - photoUrl: string | null (optional/nullable, 0-500 chars)
 //     - authProvider: string | null (optional/nullable, 0-40 chars)
 //     - updatedAt: string (required, ISO 8601 UTC/offset timestamp)
@@ -196,7 +198,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return hasOnlyAllowedFields(data, [
-          'name', 'mobile', 'email', 'currency', 'photoUrl', 'authProvider', 'updatedAt'
+          'name', 'mobile', 'email', 'currency', 'city', 'theme', 'photoUrl', 'authProvider', 'updatedAt'
         ]) &&
         hasRequiredFields(data, ['updatedAt']) &&
         hasNullableString(data, 'name', 0, 120) &&
@@ -204,6 +206,9 @@ service cloud.firestore {
         hasNullableEmail(data, 'email') &&
         (!('currency' in data) || data.currency == null ||
           (data.currency is string && data.currency in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'])) &&
+        hasNullableString(data, 'city', 0, 100) &&
+        (!('theme' in data) || data.theme == null ||
+          (data.theme is string && data.theme in ['system', 'light', 'dark'])) &&
         hasNullableString(data, 'photoUrl', 0, 500) &&
         hasNullableString(data, 'authProvider', 0, 40) &&
         isIsoTimestamp(data.updatedAt);

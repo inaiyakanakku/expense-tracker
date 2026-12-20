@@ -10,8 +10,11 @@ import {
   View,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCurrency } from '../../hooks/useCurrency';
+import { useAppTheme } from '../../hooks/useAppTheme';
+import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -58,6 +61,7 @@ export default function AddExpenseScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const currency = useCurrency();
+  const { colors: themeColors } = useAppTheme();
   const params = useLocalSearchParams<{
     expenseId?: string;
     preselectedAssetId?: string;
@@ -392,20 +396,53 @@ export default function AddExpenseScreen() {
     newReceiptUri ?? (!removeExistingAttachment ? existingAttachmentUri : null);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: themeColors.bg }]}>
       <Stack.Screen options={{ title: isEditing ? 'Edit Expense' : 'Add Expense' }} />
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        <View style={styles.amountCard}>
-          <Text style={styles.label}>Amount ({currency.symbol.trim()})</Text>
-          <TextInput
-            style={styles.amountInput}
-            value={amountInput}
-            onChangeText={setAmountInput}
-            placeholder="0"
-            placeholderTextColor="#9CA3AF"
-            keyboardType="decimal-pad"
-            autoFocus={!isEditing}
-          />
+        <View
+          style={[
+            styles.amountCard,
+            shadows.card,
+            { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+          ]}
+        >
+          <Text style={[styles.label, { color: themeColors.textMuted }]}>
+            Amount ({currency.symbol.trim()})
+          </Text>
+          <View style={styles.amountInputRow}>
+            <Text style={[styles.currencyPrefix, { color: themeColors.textMuted }]}>
+              {currency.symbol.trim()}
+            </Text>
+            <TextInput
+              style={[styles.amountInput, { color: themeColors.text }]}
+              value={amountInput}
+              onChangeText={setAmountInput}
+              placeholder="0"
+              placeholderTextColor="#9CA3AF"
+              keyboardType="decimal-pad"
+              autoFocus={!isEditing}
+            />
+          </View>
+          <View style={styles.quickAmtRow}>
+            {[100, 500, 1000].map((inc) => (
+              <Pressable
+                key={inc}
+                style={styles.quickAmtChip}
+                onPress={() => {
+                  const curr = Number.parseFloat(amountInput || '0');
+                  const next = (Number.isFinite(curr) ? curr : 0) + inc;
+                  setAmountInput(String(next));
+                }}
+              >
+                <Text style={styles.quickAmtText}>+{inc}</Text>
+              </Pressable>
+            ))}
+            {amountInput.length > 0 ? (
+              <Pressable style={styles.quickAmtClear} onPress={() => setAmountInput('')}>
+                <Text style={styles.quickAmtClearText}>Clear</Text>
+              </Pressable>
+            ) : null}
+          </View>
           <View style={styles.metaRow}>
             <TextInput
               style={styles.dateInput}
@@ -602,6 +639,7 @@ export default function AddExpenseScreen() {
             </View>
           ) : (
             <Pressable onPress={handlePickReceipt} style={styles.attachButton}>
+              <Ionicons name="camera-outline" size={18} color={colors.accentStrong} />
               <Text style={styles.attachButtonText}>+ Attach Bill / Receipt Photo</Text>
             </Pressable>
           )}
@@ -618,7 +656,16 @@ export default function AddExpenseScreen() {
         </View>
       </ScrollView>
 
-      <View style={[styles.bottomBar, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
+      <View
+        style={[
+          styles.bottomBar,
+          {
+            backgroundColor: themeColors.surface,
+            borderTopColor: themeColors.border,
+            paddingBottom: Math.max(16, insets.bottom + 8),
+          },
+        ]}
+      >
         <Pressable
           onPress={handleSave}
           disabled={isSaving || isLoadingEdit}
@@ -640,145 +687,185 @@ export default function AddExpenseScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  scrollContent: { padding: 16, paddingBottom: 110 },
+  container: { flex: 1, backgroundColor: colors.bg },
+  scrollContent: { padding: spacing.lg, paddingBottom: 120 },
   amountCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    padding: spacing.lg,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     marginBottom: 18,
   },
-  label: { fontSize: 13, fontWeight: '600', color: '#64748B', marginBottom: 4 },
-  amountInput: { fontSize: 36, fontWeight: '700', color: '#0F172A', paddingVertical: 4 },
+  label: { fontSize: 12, fontWeight: '700', color: colors.textMuted, marginBottom: 4 },
+  amountInputRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  currencyPrefix: {
+    fontSize: 30,
+    fontWeight: '800',
+    color: colors.textMuted,
+  },
+  amountInput: {
+    flex: 1,
+    fontSize: 38,
+    fontWeight: '800',
+    color: colors.text,
+    fontVariant: [...tabularNums],
+    paddingVertical: 4,
+  },
+  quickAmtRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  quickAmtChip: {
+    backgroundColor: colors.accentSurface,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
+    borderRadius: radii.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  quickAmtText: { fontSize: 11, fontWeight: '700', color: colors.accentStrong },
+  quickAmtClear: {
+    backgroundColor: colors.surfaceTint,
+    borderRadius: radii.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  quickAmtClearText: { fontSize: 11, fontWeight: '600', color: colors.textSecondary },
   metaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 12,
-    gap: 8,
+    marginTop: 8,
+    gap: spacing.sm,
   },
   dateInput: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceTint,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingVertical: 7,
+    borderRadius: radii.sm,
     fontSize: 13,
-    color: '#0F172A',
+    fontWeight: '600',
+    color: colors.text,
   },
   pillRow: { flexDirection: 'row', gap: 6 },
   miniPill: {
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#F1F5F9',
+    borderRadius: radii.sm,
+    backgroundColor: colors.surfaceTint,
   },
-  miniPillActive: { backgroundColor: '#0F172A' },
-  miniPillText: { fontSize: 12, fontWeight: '600', color: '#475569' },
-  miniPillTextActive: { color: '#FFFFFF' },
-  sectionTitle: { fontSize: 14, fontWeight: '700', color: '#1E293B', marginBottom: 8 },
-  subLabel: { fontSize: 12, fontWeight: '600', color: '#475569', marginBottom: 6, marginTop: 8 },
+  miniPillActive: { backgroundColor: colors.heroBg },
+  miniPillText: { fontSize: 12, fontWeight: '600', color: colors.textSecondary },
+  miniPillTextActive: { color: colors.textOnDark },
+  sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.text, marginBottom: 8 },
+  subLabel: { fontSize: 12, fontWeight: '600', color: colors.textSecondary, marginBottom: 6, marginTop: 8 },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
   horizontalList: { marginBottom: 14 },
   chip: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: colors.borderStrong,
     marginRight: 8,
   },
-  chipActive: { backgroundColor: '#0F172A', borderColor: '#0F172A' },
-  chipAccent: { backgroundColor: '#0D9488', borderColor: '#0D9488' },
+  chipActive: { backgroundColor: colors.heroBg, borderColor: colors.heroBg },
+  chipAccent: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { fontSize: 13, fontWeight: '500', color: '#334155' },
-  chipTextActive: { color: '#FFFFFF', fontWeight: '600' },
-  addCatChipText: { fontSize: 13, fontWeight: '700', color: '#0D9488' },
+  chipTextActive: { color: colors.textOnDark, fontWeight: '600' },
+  addCatChipText: { fontSize: 13, fontWeight: '700', color: colors.accent },
   newCategoryRow: { flexDirection: 'row', gap: 8, marginBottom: 14, alignItems: 'center' },
   newCategoryInput: { flex: 1 },
   newCategoryBtn: {
-    backgroundColor: '#0D9488',
+    backgroundColor: colors.accent,
     paddingHorizontal: 14,
     paddingVertical: 11,
-    borderRadius: 10,
+    borderRadius: radii.md,
   },
-  newCategoryBtnText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  newCategoryBtnText: { color: colors.textOnDark, fontSize: 13, fontWeight: '700' },
   assetPanel: {
-    backgroundColor: '#F0FDFA',
-    borderRadius: 14,
+    backgroundColor: colors.accentSurface,
+    borderRadius: radii.lg,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#99F6E4',
+    borderColor: colors.accentBorder,
     marginBottom: 16,
   },
   fieldBlock: { marginTop: 6 },
   footerFields: { gap: 10 },
   textInput: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    color: '#0F172A',
+    color: colors.text,
   },
   attachButton: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: spacing.sm,
     borderWidth: 1,
     borderStyle: 'dashed',
-    borderColor: '#64748B',
-    borderRadius: 10,
-    paddingVertical: 12,
+    borderColor: colors.accent,
+    borderRadius: radii.md,
+    paddingVertical: 13,
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
   },
-  attachButtonText: { fontSize: 13, fontWeight: '600', color: '#334155' },
+  attachButtonText: { fontSize: 13, fontWeight: '600', color: colors.accentStrong },
   receiptPreviewCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: colors.borderStrong,
   },
-  receiptPreview: { width: '100%', height: 160, borderRadius: 8 },
+  receiptPreview: { width: '100%', height: 160, borderRadius: radii.sm },
   receiptActionRow: { flexDirection: 'row', gap: 8, marginTop: 8 },
   receiptActionBtn: {
     flex: 1,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceTint,
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: radii.sm,
     alignItems: 'center',
   },
-  receiptActionText: { fontSize: 12, fontWeight: '600', color: '#0F172A' },
-  receiptRemoveBtn: { backgroundColor: '#FEF2F2' },
-  receiptRemoveText: { fontSize: 12, fontWeight: '600', color: '#991B1B' },
+  receiptActionText: { fontSize: 12, fontWeight: '600', color: colors.text },
+  receiptRemoveBtn: { backgroundColor: colors.dangerBg },
+  receiptRemoveText: { fontSize: 12, fontWeight: '600', color: colors.dangerText },
   deleteButton: {
     marginTop: 6,
-    borderRadius: 10,
+    borderRadius: radii.md,
     paddingVertical: 12,
     alignItems: 'center',
-    backgroundColor: '#FEF2F2',
+    backgroundColor: colors.dangerBg,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: colors.dangerBorder,
   },
-  deleteButtonText: { fontSize: 14, fontWeight: '700', color: '#991B1B' },
+  deleteButtonText: { fontSize: 14, fontWeight: '700', color: colors.dangerText },
   bottomBar: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    padding: 16,
-    backgroundColor: '#FFFFFF',
+    padding: spacing.lg,
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: colors.border,
   },
   saveButton: {
-    backgroundColor: '#0F172A',
-    borderRadius: 12,
+    backgroundColor: colors.heroBg,
+    borderRadius: radii.md,
     paddingVertical: 15,
     alignItems: 'center',
   },
   saveButtonDisabled: { opacity: 0.6 },
-  saveButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  saveButtonText: { color: colors.textOnDark, fontSize: 16, fontWeight: '700' },
 });

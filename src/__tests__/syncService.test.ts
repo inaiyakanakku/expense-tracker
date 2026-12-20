@@ -362,8 +362,26 @@ describe('syncService offline-first to online sync', () => {
     expect(GoogleAuthProvider.credential).toHaveBeenCalledWith('google-id-tok');
     expect(gRes.profile.currency).toBe('EUR');
 
-    const updated = await updateUserProfile({ currency: 'INR', mobile: '+91 90000 11111' });
+    const updated = await updateUserProfile({
+      currency: 'INR',
+      mobile: '+91 90000 11111',
+      city: 'Bengaluru',
+      theme: 'dark',
+      localAvatarUri: 'file:///docs/avatars/a1.jpg',
+    });
     expect(updated.currency).toBe('INR');
     expect(updated.mobile).toBe('+91 90000 11111');
+    expect(updated.city).toBe('Bengaluru');
+    expect(updated.theme).toBe('dark');
+    expect(updated.photoUrl).toBe('file:///docs/avatars/a1.jpg');
+    expect(setDoc).toHaveBeenLastCalledWith(
+      { path: 'users/user-1' },
+      expect.objectContaining({
+        city: 'Bengaluru',
+        theme: 'dark',
+        photoUrl: null,
+      }),
+      { merge: true }
+    );
   });
 });

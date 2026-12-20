@@ -10,10 +10,20 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { getAssetTypeIcon, getCategoryIcon } from '../../constants/uiIcons';
 import { getDueSoonSchedules, getMonthlySpendSummary } from '../../db/repositories/assetRepo';
 import { ExpenseListItem, listExpenses } from '../../db/repositories/expenseRepo';
 import { useCurrency } from '../../hooks/useCurrency';
-import { getLocalDatePlusDays, getLocalDateStr, getLocalYearMonth } from '../../utils/dates';
+import { useAppTheme } from '../../hooks/useAppTheme';
+import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
+import {
+  getDueStatus,
+  getLocalDatePlusDays,
+  getLocalDateStr,
+  getLocalYearMonth,
+  shiftYearMonth,
+} from '../../utils/dates';
 import { formatInr } from '../../utils/money';
 
 type SpendFilterMode = 'all' | 'asset_only';
@@ -34,6 +44,7 @@ interface DueSoonItem {
 export default function HomeDashboardScreen() {
   const router = useRouter();
   useCurrency();
+  const { colors: themeColors } = useAppTheme();
   const [yearMonth, setYearMonth] = useState(() => getLocalYearMonth());
 
   const [filterMode, setFilterMode] = useState<SpendFilterMode>('all');
@@ -50,13 +61,11 @@ export default function HomeDashboardScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const loadDashboard = useCallback(async () => {
-    const currentYearMonth = getLocalYearMonth();
     const todayStr = getLocalDateStr();
     const dueCutoffDate = getLocalDatePlusDays(21);
-    setYearMonth(currentYearMonth);
 
     const [spendRes, dueRes, recentRows] = await Promise.all([
-      getMonthlySpendSummary(currentYearMonth),
+      getMonthlySpendSummary(yearMonth),
       getDueSoonSchedules(dueCutoffDate, 500, todayStr),
       listExpenses({
         assetOnly: filterMode === 'asset_only',
@@ -70,7 +79,7 @@ export default function HomeDashboardScreen() {
     setDueSoon(dueRes);
     setExpenses(recentRows);
     setHasMore(recentRows.length === PAGE_SIZE);
-  }, [filterMode, searchQuery]);
+  }, [filterMode, searchQuery, yearMonth]);
 
   useFocusEffect(
     useCallback(() => {
@@ -112,9 +121,14 @@ export default function HomeDashboardScreen() {
 
   const displayedSpendMinor =
     filterMode === 'all' ? summary.total_minor : summary.asset_minor;
+  const assetSharePct =
+    summary.total_minor > 0
+      ? Math.min(100, Math.round((summary.asset_minor / summary.total_minor) * 100))
+      : 0;
+  const isCurrentMonth = yearMonth === getLocalYearMonth();
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: themeColors.bg }]}>
       <FlatList
         data={expenses}
         keyExtractor={(item) => item.id}
@@ -122,9 +136,35 @@ export default function HomeDashboardScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         ListHeaderComponent={
           <View>
-            <View style={styles.summaryCard}>
+            <View style={[styles.summaryCard, shadows.card]}>
               <View style={styles.summaryTopRow}>
-                <Text style={styles.monthLabel}>Month: {yearMonth}</Text>
+                <View style={styles.monthStepper}>
+                  <Pressable
+                    accessibilityLabel="Previous month"
+                    style={({ pressed }) => [styles.monthBtn, pressed && styles.pressed]}
+                    onPress={() => setYearMonth((m) => shiftYearMonth(m, -1))}
+                  >
+                    <Ionicons name="chevron-back" size={14} color={colors.textOnDarkMuted} />
+                  </Pressable>
+                  <Text style={styles.monthLabel}>Month: {yearMonth}</Text>
+                  <Pressable
+                    accessibilityLabel="Next month"
+                    disabled={isCurrentMonth}
+                    style={({ pressed }) => [
+                      styles.monthBtn,
+                      isCurrentMonth && styles.monthBtnDisabled,
+                      pressed && styles.pressed,
+                    ]}
+                    onPress={() => setYearMonth((m) => shiftYearMonth(m, 1))}
+                  >
+                    <Ionicons
+                      name="chevron-forward"
+                      size={14}
+                      color={isCurrentMonth ? colors.textMuted : colors.textOnDarkMuted}
+                    />
+                  </Pressable>
+                </View>
+
                 <View style={styles.toggleGroup}>
                   <Pressable
                     onPress={() => setFilterMode('all')}
@@ -159,6 +199,11 @@ export default function HomeDashboardScreen() {
               </View>
 
               <Text style={styles.totalAmount}>{formatInr(displayedSpendMinor)}</Text>
+
+              <View style={styles.splitTrack}>
+                <View style={[styles.splitFillAsset, { width: `${assetSharePct}%` }]} />
+              </View>
+
               <Text style={styles.subBreakdown}>
                 General: {formatInr(summary.general_minor)} · Vehicles & Appliances:{' '}
                 {formatInr(summary.asset_minor)}
@@ -166,7 +211,7 @@ export default function HomeDashboardScreen() {
             </View>
 
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Due Soon</Text>
+              <Text style={[styles.sectionTitle, { color: themeColors.text }]}>Due Soon</Text>
               <Pressable onPress={() => router.push('/(tabs)/assets')}>
                 <Text style={styles.linkText}>All Assets</Text>
               </Pressable>
@@ -174,6 +219,7 @@ export default function HomeDashboardScreen() {
 
             {dueSoon.length === 0 ? (
               <View style={styles.emptyDueCard}>
+                <Ionicons name="checkmark-circle-outline" size={18} color={colors.accent} />
                 <Text style={styles.emptyDueText}>
                   No maintenance or renewals due within the next 21 days.
                 </Text>
@@ -189,11 +235,18 @@ export default function HomeDashboardScreen() {
                     item.next_due_km != null && item.current_odometer_km != null
                       ? item.next_due_km - item.current_odometer_km
                       : null;
+                  const dueStatus = getDueStatus(item.next_due_date);
+                  const isUrgent =
+                    dueStatus?.kind === 'overdue' || dueStatus?.kind === 'due_today';
 
                   return (
                     <Pressable
                       key={item.schedule_id}
-                      style={styles.dueCard}
+                      style={({ pressed }) => [
+                        styles.dueCard,
+                        shadows.card,
+                        pressed && styles.pressed,
+                      ]}
                       onPress={() =>
                         router.push({
                           pathname: '/expense/add',
@@ -204,12 +257,40 @@ export default function HomeDashboardScreen() {
                         })
                       }
                     >
-                      <Text style={styles.dueAssetName} numberOfLines={1}>
-                        {item.asset_name}
-                      </Text>
+                      <View style={styles.dueHeaderRow}>
+                        <View style={styles.dueIconBadge}>
+                          <Ionicons
+                            name={getAssetTypeIcon(item.asset_type)}
+                            size={14}
+                            color={colors.accentStrong}
+                          />
+                        </View>
+                        <Text style={styles.dueAssetName} numberOfLines={1}>
+                          {item.asset_name}
+                        </Text>
+                      </View>
                       <Text style={styles.dueScheduleTitle} numberOfLines={2}>
                         {item.title}
                       </Text>
+                      {dueStatus ? (
+                        <View
+                          style={[
+                            styles.dueStatusPill,
+                            isUrgent ? styles.dueStatusUrgent : styles.dueStatusSoon,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.dueStatusText,
+                              isUrgent
+                                ? styles.dueStatusTextUrgent
+                                : styles.dueStatusTextSoon,
+                            ]}
+                          >
+                            {dueStatus.label}
+                          </Text>
+                        </View>
+                      ) : null}
                       <Text style={styles.dueMeta}>
                         {item.next_due_date ? `Due ${item.next_due_date}` : 'Mileage trigger'}
                         {kmLeft != null && kmLeft <= 500 ? ` · ${kmLeft} km left` : ''}
@@ -221,22 +302,36 @@ export default function HomeDashboardScreen() {
               </ScrollView>
             )}
 
-            <Text style={[styles.sectionTitle, styles.recentHeading]}>
+            <Text style={[styles.sectionTitle, styles.recentHeading, { color: themeColors.text }]}>
               {filterMode === 'all' ? 'Recent Expenses' : 'Recent Asset & Service Expenses'}
             </Text>
 
-            <TextInput
-              style={styles.searchInput}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder="Search notes, category, or asset..."
-              placeholderTextColor="#94A3B8"
-              clearButtonMode="while-editing"
-            />
+            <View
+              style={[
+                styles.searchWrap,
+                { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+              ]}
+            >
+              <Ionicons name="search-outline" size={16} color={themeColors.textSubtle} />
+              <TextInput
+                style={[styles.searchInput, { color: themeColors.text }]}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search notes, category, or asset..."
+                placeholderTextColor={colors.textSubtle}
+                clearButtonMode="while-editing"
+              />
+              {searchQuery.length > 0 ? (
+                <Pressable onPress={() => setSearchQuery('')}>
+                  <Ionicons name="close-circle" size={18} color={colors.textSubtle} />
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         }
         ListEmptyComponent={
           <View style={styles.emptyListBox}>
+            <Ionicons name="receipt-outline" size={28} color={colors.textSubtle} />
             <Text style={styles.emptyListText}>
               {searchQuery.trim()
                 ? 'No matching expenses found.'
@@ -247,7 +342,7 @@ export default function HomeDashboardScreen() {
         ListFooterComponent={
           hasMore ? (
             <Pressable
-              style={styles.loadMoreBtn}
+              style={({ pressed }) => [styles.loadMoreBtn, pressed && styles.pressed]}
               disabled={loadingMore}
               onPress={handleLoadMore}
             >
@@ -259,7 +354,12 @@ export default function HomeDashboardScreen() {
         }
         renderItem={({ item }) => (
           <Pressable
-            style={styles.txRow}
+            style={({ pressed }) => [
+              styles.txRow,
+              shadows.card,
+              { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+              pressed && styles.pressed,
+            ]}
             onPress={() =>
               router.push({
                 pathname: '/expense/add',
@@ -267,10 +367,22 @@ export default function HomeDashboardScreen() {
               })
             }
           >
+            <View style={styles.txIconBadge}>
+              <Ionicons
+                name={getCategoryIcon(item.category_name)}
+                size={18}
+                color={item.asset_name ? colors.accentStrong : colors.textSecondary}
+              />
+            </View>
             <View style={styles.txLeft}>
-              <Text style={styles.txCategory}>{item.category_name ?? 'Expense'}</Text>
+              <Text style={[styles.txCategory, { color: themeColors.text }]}>
+                {item.category_name ?? 'Expense'}
+              </Text>
               <View style={styles.txMetaRow}>
                 <Text style={styles.txDate}>{item.expense_date}</Text>
+                {item.payment_method ? (
+                  <Text style={styles.paymentPill}>{item.payment_method}</Text>
+                ) : null}
                 {item.asset_name ? (
                   <View style={styles.assetTag}>
                     <Text style={styles.assetTagText}>{item.asset_name}</Text>
@@ -283,12 +395,17 @@ export default function HomeDashboardScreen() {
                 </Text>
               ) : null}
             </View>
-            <Text style={styles.txAmount}>{formatInr(item.amount_minor)}</Text>
+            <Text style={[styles.txAmount, { color: themeColors.text }]}>
+              {formatInr(item.amount_minor)}
+            </Text>
           </Pressable>
         )}
       />
 
-      <Pressable style={styles.fab} onPress={() => router.push('/expense/add')}>
+      <Pressable
+        style={({ pressed }) => [styles.fab, shadows.floating, pressed && styles.pressed]}
+        onPress={() => router.push('/expense/add')}
+      >
         <Text style={styles.fabText}>+ Add Expense</Text>
       </Pressable>
     </View>
@@ -296,120 +413,209 @@ export default function HomeDashboardScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  listContent: { padding: 16, paddingBottom: 100 },
+  container: { flex: 1, backgroundColor: colors.bg },
+  listContent: { padding: spacing.lg, paddingBottom: 104 },
+  pressed: { opacity: 0.85 },
   summaryCard: {
-    backgroundColor: '#0F172A',
-    borderRadius: 18,
+    backgroundColor: colors.heroBg,
+    borderRadius: radii.xl,
     padding: 18,
-    marginBottom: 20,
+    marginBottom: spacing.xl,
   },
   summaryTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
+    gap: spacing.sm,
   },
-  monthLabel: { color: '#94A3B8', fontSize: 13, fontWeight: '600' },
+  monthStepper: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  monthBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: radii.pill,
+    backgroundColor: colors.heroSurface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthBtnDisabled: { opacity: 0.4 },
+  monthLabel: { color: colors.textOnDarkMuted, fontSize: 12, fontWeight: '600' },
   toggleGroup: {
     flexDirection: 'row',
-    backgroundColor: '#1E293B',
-    borderRadius: 10,
-    padding: 2,
+    backgroundColor: colors.heroSurface,
+    borderRadius: radii.md,
+    padding: 3,
   },
-  toggleBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
-  toggleBtnActive: { backgroundColor: '#0D9488' },
-  toggleText: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
-  toggleTextActive: { color: '#FFFFFF' },
-  totalAmount: { color: '#FFFFFF', fontSize: 32, fontWeight: '700', marginBottom: 4 },
-  subBreakdown: { color: '#CBD5E1', fontSize: 12 },
+  toggleBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: radii.sm },
+  toggleBtnActive: { backgroundColor: colors.accent },
+  toggleText: { color: colors.textOnDarkMuted, fontSize: 12, fontWeight: '600' },
+  toggleTextActive: { color: colors.textOnDark },
+  totalAmount: {
+    color: colors.textOnDark,
+    fontSize: 34,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+    fontVariant: [...tabularNums],
+    marginBottom: 10,
+  },
+  splitTrack: {
+    height: 6,
+    borderRadius: radii.pill,
+    backgroundColor: colors.heroSurface,
+    overflow: 'hidden',
+    marginBottom: 8,
+  },
+  splitFillAsset: {
+    height: '100%',
+    backgroundColor: colors.accentLightText,
+    borderRadius: radii.pill,
+  },
+  subBreakdown: { color: colors.textOnDarkMuted, fontSize: 12 },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 10,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
+  sectionTitle: { fontSize: 15, fontWeight: '700', color: colors.text },
   recentHeading: { marginTop: 18, marginBottom: 8 },
-  searchInput: {
-    backgroundColor: '#FFFFFF',
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 10,
-    paddingHorizontal: 12,
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    paddingHorizontal: spacing.md,
     paddingVertical: 9,
-    fontSize: 13,
-    color: '#0F172A',
     marginBottom: 10,
   },
-  linkText: { fontSize: 13, fontWeight: '600', color: '#0D9488' },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.text,
+    paddingVertical: 0,
+  },
+  linkText: { fontSize: 13, fontWeight: '700', color: colors.accent },
   dueStrip: { gap: 10, paddingRight: 8 },
   dueCard: {
-    width: 210,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    width: 215,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     justifyContent: 'space-between',
   },
-  dueAssetName: { fontSize: 12, fontWeight: '700', color: '#0D9488', marginBottom: 4 },
-  dueScheduleTitle: { fontSize: 14, fontWeight: '700', color: '#0F172A', marginBottom: 6 },
-  dueMeta: { fontSize: 12, color: '#64748B', marginBottom: 8 },
-  dueCta: { fontSize: 12, fontWeight: '700', color: '#0F172A' },
+  dueHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
+  dueIconBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: radii.sm,
+    backgroundColor: colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dueAssetName: { fontSize: 12, fontWeight: '700', color: colors.accent, flex: 1 },
+  dueScheduleTitle: { fontSize: 14, fontWeight: '700', color: colors.text, marginBottom: 6 },
+  dueStatusPill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    marginBottom: 6,
+  },
+  dueStatusUrgent: { backgroundColor: colors.dangerBg },
+  dueStatusSoon: { backgroundColor: colors.accentSoft },
+  dueStatusText: { fontSize: 10, fontWeight: '700' },
+  dueStatusTextUrgent: { color: colors.dangerText },
+  dueStatusTextSoon: { color: colors.accentStrong },
+  dueMeta: { fontSize: 12, color: colors.textMuted, marginBottom: 8 },
+  dueCta: { fontSize: 12, fontWeight: '700', color: colors.text },
   emptyDueCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
   },
-  emptyDueText: { fontSize: 13, color: '#64748B' },
+  emptyDueText: { fontSize: 13, color: colors.textMuted, flex: 1 },
   txRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     padding: 14,
-    borderRadius: 12,
+    borderRadius: radii.lg,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 8,
+    borderColor: colors.border,
+    marginBottom: spacing.sm,
+    gap: spacing.md,
   },
-  txLeft: { flex: 1, paddingRight: 12 },
-  txCategory: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
-  txMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
-  txDate: { fontSize: 12, color: '#64748B' },
+  txIconBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: radii.md,
+    backgroundColor: colors.surfaceTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  txLeft: { flex: 1 },
+  txCategory: { fontSize: 14, fontWeight: '700', color: colors.text },
+  txMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+  },
+  txDate: { fontSize: 12, color: colors.textMuted },
+  paymentPill: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.textSecondary,
+    backgroundColor: colors.surfaceTint,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
   assetTag: {
-    backgroundColor: '#CCFBF1',
+    backgroundColor: colors.accentSoft,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 6,
   },
-  assetTagText: { fontSize: 11, fontWeight: '600', color: '#0F766E' },
-  txNote: { fontSize: 12, color: '#475569', marginTop: 4 },
-  txAmount: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
-  emptyListBox: { paddingVertical: 28, alignItems: 'center' },
-  emptyListText: { fontSize: 13, color: '#64748B' },
+  assetTagText: { fontSize: 11, fontWeight: '600', color: colors.accentStrong },
+  txNote: { fontSize: 12, color: colors.textSecondary, marginTop: 4 },
+  txAmount: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: colors.text,
+    fontVariant: [...tabularNums],
+  },
+  emptyListBox: { paddingVertical: 32, alignItems: 'center', gap: spacing.sm },
+  emptyListText: { fontSize: 13, color: colors.textMuted },
   loadMoreBtn: {
     marginTop: 4,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.md,
     paddingVertical: 11,
     alignItems: 'center',
   },
-  loadMoreText: { fontSize: 13, fontWeight: '600', color: '#0F172A' },
+  loadMoreText: { fontSize: 13, fontWeight: '600', color: colors.text },
   fab: {
     position: 'absolute',
     right: 20,
-    bottom: 24,
-    backgroundColor: '#0F172A',
+    bottom: 20,
+    backgroundColor: colors.heroBg,
     paddingHorizontal: 20,
     paddingVertical: 14,
-    borderRadius: 28,
-    elevation: 4,
+    borderRadius: radii.pill,
   },
-  fabText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  fabText: { color: colors.textOnDark, fontSize: 15, fontWeight: '700' },
 });

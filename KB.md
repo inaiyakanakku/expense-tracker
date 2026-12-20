@@ -38,7 +38,7 @@ Defined in `src/db/client.ts`:
 - `expenses`: `id` (TEXT PK), `category_id` (TEXT FK → `categories.id` ON DELETE SET NULL), `asset_id` (TEXT FK → `assets.id` ON DELETE SET NULL), `schedule_id` (TEXT FK → `maintenance_schedules.id` ON DELETE SET NULL), `amount_minor` (INTEGER), `expense_date` (`YYYY-MM-DD`), `expense_type` (`general` | `routine_service` | `repair` | `fuel` | `insurance_amc`), `payment_method`, `odometer_km` (INTEGER), `merchant_name`, `notes`, `created_at`, `updated_at` (TEXT).
 - `expense_attachments`: `id` (TEXT PK), `expense_id` (TEXT FK → `expenses.id` ON DELETE CASCADE), `asset_id` (TEXT FK → `assets.id` ON DELETE CASCADE), `local_uri`, `mime_type`, `created_at` (kept local on device; not uploaded to Firebase Storage on Spark).
 - `sync_outbox`: `id` (TEXT PK `${entity_type}:${entity_id}`), `entity_type`, `entity_id`, `operation` (`upsert` | `delete`), `updated_at`, `attempts` (INTEGER), `last_error`.
-- `sync_meta`: `key` (TEXT PK), `value` (`synced_uid`, `last_pulled_at`, `last_synced_at`, `last_sync_error`, `preferred_currency`, `profile_name`, `profile_mobile`, `profile_email`, `profile_photo_url`, `profile_auth_provider`).
+- `sync_meta`: `key` (TEXT PK), `value` (`synced_uid`, `last_pulled_at`, `last_synced_at`, `last_sync_error`, `preferred_currency`, `preferred_theme`, `profile_name`, `profile_mobile`, `profile_email`, `profile_city`, `profile_local_avatar_uri`, `profile_photo_url`, `profile_auth_provider`).
 - **Indexes:** `idx_expenses_date`, `idx_expenses_asset`, `idx_schedules_due`.
 
 ---
@@ -61,10 +61,13 @@ Defined in `src/db/client.ts`:
 
 ## 5. Repository Structure & Implemented Modules
 - **Types & Utilities:**
+  - `src/theme/tokens.ts`: Centralized design tokens (`lightColors`, `darkColors`, `colors`, `ThemeMode`, `getAppThemeMode`, `setAppThemeMode`, `subscribeAppTheme`, `spacing`, `radii`, `shadows`, `tabularNums`).
+  - `src/constants/uiIcons.ts`: `getAssetTypeIcon`, `getCategoryIcon` (`@expo/vector-icons/Ionicons` mappings).
   - `src/types/models.ts`: `ScheduleKind`, `ExpenseType`, `MaintenanceScheduleRecord`.
   - `src/constants/currencies.ts`: `SUPPORTED_CURRENCIES` (`INR`, `USD`, `EUR`, `GBP`, `AED`, `SGD`), `DEFAULT_CURRENCY`, `getCurrencyConfig`, `normalizeCurrencyCode`.
   - `src/hooks/useCurrency.ts`: `useCurrency` reactive hook subscribing to active currency changes.
-  - `src/utils/dates.ts`: `getLocalDateStr`, `getLocalYearMonth`, `isValidIsoDate`, `parseLocalDate`, `addDaysToDateStr`, `getLocalDatePlusDays`, `addMonthsClamped`.
+  - `src/hooks/useAppTheme.ts`: `useAppTheme` reactive hook resolving `system` | `light` | `dark` into `lightColors` or `darkColors`.
+  - `src/utils/dates.ts`: `getLocalDateStr`, `getLocalYearMonth`, `shiftYearMonth`, `formatYearMonthLabel`, `isValidIsoDate`, `parseLocalDate`, `addDaysToDateStr`, `getLocalDatePlusDays`, `addMonthsClamped`, `getDueStatus`.
   - `src/utils/money.ts`: `formatMoney`, `formatInr` (active-currency aware), `parseAmountToMinor`, `parseRupeesToMinor`, `setActiveCurrencyCode`, `getActiveCurrencyCode`.
   - `src/utils/authErrors.ts`: `formatAuthError` (maps Firebase Auth codes to user-facing messages).
   - `src/utils/scheduleMath.ts`: `computeNextDueDate`, `resolveScheduleTriggerDate`.
@@ -74,39 +77,43 @@ Defined in `src/db/client.ts`:
   - `src/db/syncOutbox.ts`: `enqueueSyncOutbox` (transactional outbox enqueueing).
   - `src/db/seed.ts`: `SYSTEM_CATEGORIES`, `seedDefaultCategories`, `createAssetFromTemplate`.
   - `src/db/repositories/categoryRepo.ts`: `listCategories`, `createCategory`, `deleteCustomCategory` (all enqueue into `sync_outbox`).
-  - `src/db/repositories/assetRepo.ts`: `listActiveAssets`, `getAssetDetailBundle`, `updateAssetDetails`, `archiveAsset`, `deactivateSchedule`, `getMonthlySpendSummary`, `getAssetsWithOwnershipStats`, `getDueSoonSchedules`, `createCustomSchedule`, `snoozeScheduleByDays`.
+  - `src/db/repositories/assetRepo.ts`: `listActiveAssets`, `getAssetDetailBundle`, `syncWarrantyScheduleForAsset`, `updateAssetDetails`, `archiveAsset`, `deactivateSchedule`, `getMonthlySpendSummary`, `getAssetsWithOwnershipStats`, `getDueSoonSchedules`, `createCustomSchedule`, `snoozeScheduleByDays`, `markScheduleServiced`.
   - `src/db/repositories/expenseRepo.ts`: `listExpenses` (search + filter + pagination), `getMonthlyCategorySpend`, `getExpenseById`, `createExpenseWithAssetSync`, `updateExpenseWithScheduleRecalc`, `deleteExpenseWithScheduleRecalc`.
   - `src/db/repositories/scheduleRepo.ts`: `listActiveSchedules`, `sqliteNotificationStore`, `syncScheduleNotificationsById`, `syncAllActiveAssetSchedules`.
 - **Services & Firebase Config:**
   - `firebase.json`, `.firebaserc` (`inaiyakanakku-expense`), `firestore.rules`, `firestore.indexes.json`, `.env.example`, `.env.local` (gitignored): Firebase Email/Password + Google Sign-In Auth (`Web` + `Android` apps configured in `inaiyakanakku-expense`) + `(default)` Firestore database + owner-scoped security rules validating `/users/{uid}` profile (`name`, `mobile`, `email`, `currency`, `photoUrl`, `authProvider`, `updatedAt`) and all sync collections.
-  - `metro.config.js` & `app.json`: `web.output: "single"` SPA mode, `.wasm` added to `resolver.assetExts`, `COEP: credentialless` / `COOP: same-origin` headers for `expo-sqlite` WebAssembly/SharedArrayBuffer support on web, `@react-native-google-signin/google-signin` plugin (`iosUrlScheme`), and native identifiers (`ios.bundleIdentifier` & `android.package`: `com.inaiyakanakku.expensetracker`). Notification scheduling/listeners skip `Platform.OS === 'web'` and run non-blocking after DB ready.
+  - `metro.config.js`, `scripts/serve-web.mjs`, & `app.json`: `web.output: "single"` SPA mode, `.wasm` added to `resolver.assetExts`, `COEP: credentialless` / `COOP: same-origin` headers for `expo-sqlite` WebAssembly/SharedArrayBuffer support on both Metro dev (`npm run web`) and production localhost builds (`npm run web:build` + `npm run web:serve`), `@react-native-google-signin/google-signin` plugin (`iosUrlScheme`), and native identifiers (`ios.bundleIdentifier` & `android.package`: `com.inaiyakanakku.expensetracker`). Notification scheduling/listeners skip `Platform.OS === 'web'` and run non-blocking after DB ready.
   - `src/services/firebaseClient.ts`: `isFirebaseConfigured`, `isGoogleSignInConfigured`, `getGoogleWebClientId`, `getFirebaseApp`, `getFirebaseAuth`, `getFirestoreDb`.
-  - `src/services/syncService.ts`: `syncNow`, `scheduleBackgroundSync`, `startSyncListeners`, `getSyncStatus`, `subscribeSyncStatus`, `loadSavedCurrencyPreference`, `updateUserProfile`, `signInWithEmail`, `signUpWithProfile`, `signUpWithEmail`, `signInWithGoogle`, `signOutFirebase`.
+  - `src/services/syncService.ts`: `syncNow`, `scheduleBackgroundSync`, `startSyncListeners`, `getSyncStatus`, `subscribeSyncStatus`, `loadSavedCurrencyPreference`, `loadSavedThemePreference`, `updateUserProfile`, `signInWithEmail`, `signUpWithProfile`, `signUpWithEmail`, `signInWithGoogle`, `signOutFirebase`.
   - `src/services/notifications.ts`: `reconcileNotificationsForSchedule` (re-exports `computeNextDueDate`, `resolveScheduleTriggerDate`).
   - `src/services/reconcileSweep.ts`: `ensureNotificationChannelAndPermissions`, `reconcileUpcomingSchedulesSweep`, `reconcileAllActiveSchedulesSweep`.
-  - `src/services/attachments.ts`: `compressAndStageReceipt`, `saveCompressedReceipt`, `deleteLocalReceiptFile`, `deleteAttachmentById`.
+  - `src/services/attachments.ts`: `compressAndStageReceipt`, `saveCompressedReceipt`, `deleteLocalReceiptFile`, `deleteAttachmentById`, `saveCompressedAvatar`, `deleteLocalAvatarFile`.
   - `src/services/exportService.ts`: `validateBackupPayload`, `exportFullBackupJson`, `exportExpensesCsv`, `restoreBackupFromJsonString`, `pickAndRestoreBackupJson`, `exportAssetServiceReportPdf`.
 - **Screens (`src/app/`):**
-  - `_layout.tsx`: Boot DB init, category seed, saved currency preference restore, 90-day notification sweep, cold/warm notification deep linking to `/expense/add`, Stack routes (including `/auth/sign-in` and `/auth/sign-up`).
+  - `_layout.tsx`: Boot DB init, category seed, saved currency & theme preference restore, 90-day notification sweep, cold/warm notification deep linking to `/expense/add`, Stack routes (including `/auth/sign-in`, `/auth/sign-up`, and `/settings`).
+  - `settings.tsx`: Dedicated Settings modal screen for App Theme (`System` / `Light` / `Dark`), local Profile Photo upload/removal, Personal Info (`name`, `mobile`, `city`, `email`, `currency`), and Account sign-in/out actions.
   - `auth/sign-in.tsx`: Dedicated Sign In modal screen supporting Email/Password login, `Continue with Google`, password visibility toggle, and navigation to Sign Up.
   - `auth/sign-up.tsx`: Dedicated Sign Up modal screen with Full Name, Mobile Number, Email, Password, Preferred Currency selector (`INR`, `USD`, `EUR`, `GBP`, `AED`, `SGD`), and `Sign Up with Google`.
-  - `(tabs)/_layout.tsx`: Tabs for `index` (`Ledger`), `assets` (`Assets`), `insights` (`Insights`), using `useSafeAreaInsets` so tab labels clear edge-to-edge system navigation bars.
+  - `(tabs)/_layout.tsx`: Tabs for `index` (`Ledger`), `assets` (`Assets`), `insights` (`Insights`), with header Settings gear button and `useSafeAreaInsets` + `useAppTheme`.
   - `(tabs)/index.tsx`: Monthly spend summary (`All Spend` / `Assets Only`), horizontal `Due Soon` strip, search bar, paginated recent expenses (`Load More`), `+ Add Expense` FAB, reactive currency formatting.
-  - `(tabs)/assets.tsx`: Active assets list with warranty badges, running spend, total ownership cost, next due date, reactive currency formatting.
+  - `(tabs)/assets.tsx`: Active assets list with `All` / `Appliances` / `Vehicles` / `Warranty Expiring` filters, warranty badges, running spend, total ownership cost, next due date, reactive currency formatting.
   - `(tabs)/insights.tsx`: Repair-vs-replace watch (`>= 40%`), monthly category spend bars, 45-day reminders queue, Cloud Sync & Account card (`Sign In`, `Sign Up`, `Continue with Google`, online/offline + pending count, profile & currency editor, `Sync Now`, `Sign Out`), and Data & Backup actions (`Export JSON Backup`, `Export CSV Ledger`, `Restore Backup`).
   - `expense/add.tsx`: Add, edit (`expenseId`), and delete expense modal; defaults category to `cat_service_repairs` when opened with `preselectedAssetId` or `preselectedScheduleId`; inline `+ Category` creator; camera/library receipt picker & preview; asset & schedule linking; odometer guard; safe-area bottom action bar.
   - `asset/new.tsx`: Preset-driven asset creation with live maintenance preview, auto-calculated `warrantyExpiresOn`, and safe-area bottom action bar.
   - `asset/edit.tsx`: Edit asset details, warranty, odometer, and service vendor contact with safe-area bottom action bar.
-  - `asset/[id].tsx`: Ownership metrics grid, `Edit` / `Archive` actions, `tel:` service contact link, `Export Service Report (PDF)`, active schedules (`Log Expense & Reset`, `Snooze 7d`, `Remove`, `+ Custom Schedule`), tappable expense timeline with receipt thumbnails, and safe-area bottom action bar.
+  - `asset/[id].tsx`: Ownership metrics grid, `Edit` / `Archive` actions, `tel:` service contact link, `Export Service Report (PDF)`, active schedules (`Log Expense & Reset`, `Mark Serviced`, `Snooze 7d`, `Remove`, `+ Custom Schedule`, overdue/due-soon pills), tappable expense timeline with receipt thumbnails, and safe-area bottom action bar.
   - `asset/schedule-new.tsx`: Custom schedule modal (`recurring_time`, `recurring_odometer`, `fixed_date`) with safe-area bottom action bar.
   - `+html.tsx`, `+not-found.tsx`: Web root & fallback route.
 - **Spec-Driven Tooling (`openspec/` & `.agents/skills/`):**
-  - `openspec/config.yaml`: Initialized with `schema: spec-driven` and `skillsScope: project` via OpenSpec `2.4.1` for `antigravity`, alongside `openspec/specs/` and `openspec/changes/` (plus `.agents/skills/openspec*`).
+  - `openspec/config.yaml`: Initialized with `schema: spec-driven` and `skillsScope: project` via OpenSpec `2.4.1` for `antigravity`, alongside `openspec/changes/` and `.agents/skills/openspec*`.
+  - `openspec/specs/`: Baseline specifications for `expense-ledger` (5 requirements), `asset-maintenance` (6 requirements), `offline-firebase-sync` (4 requirements), and `auth-and-currency` (4 requirements).
 - **Tests (`src/__tests__/`):**
   - `datesAndMoney.test.ts`: Month-end clamping, strict calendar date validation, local date arithmetic, integer minor-unit formatting/parsing across currencies (`INR`, `USD`, `EUR`, `GBP`), due date/trigger resolution, and template coverage.
   - `expenseRepo.test.ts`: In-memory `node:sqlite` integration tests for minor-unit/date validation, backdated service logs, edit/delete schedule rollback, odometer confirmation override, snooze filtering, and `sync_outbox` enqueueing.
   - `syncService.test.ts`: Offline queuing, online push, remote delta pull, delete tombstone, email profile registration (`signUpWithProfile`), Google Sign-In (`signInWithGoogle`), and `updateUserProfile` tests with mocked Firestore, Auth, GoogleSignin, & NetInfo.
   - `notifications.test.ts`: Notification cancellation/rescheduling and odometer proximity non-spam checks.
+  - `theme.test.ts`: Theme normalization, subscriber notifications, light/dark palettes, and `saveCompressedAvatar`/`deleteLocalAvatarFile` tests.
+  - `settingsScreen.test.tsx`: `@testing-library/react-native` tests for theme switching, avatar upload, and saving personal info on `SettingsScreen`.
   - `authScreens.test.tsx`: `@testing-library/react-native` tests for `SignInScreen` (Email + Google + Sign-Up route) and `SignUpScreen` (Name, Mobile, Email, Password, Currency + Google Sign-Up).
   - `addExpenseScreen.test.tsx`: `@testing-library/react-native` UI flow tests for 2-tap minor-unit saving, inline `+ Category` creation, and lower-odometer confirmation alerts.
   - `screens.test.tsx`: `@testing-library/react-native` UI integration tests for `HomeDashboardScreen`, `AssetsHubScreen`, `AssetDetailScreen`, and `InsightsScreen`.

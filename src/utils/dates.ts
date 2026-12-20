@@ -18,6 +18,26 @@ export function getLocalYearMonth(date: Date = new Date()): string {
 }
 
 /**
+ * Shifts a YYYY-MM string by `deltaMonths` in local calendar math.
+ */
+export function shiftYearMonth(yearMonth: string, deltaMonths: number): string {
+  if (!/^\d{4}-\d{2}$/.test(yearMonth)) return getLocalYearMonth();
+  const [y, m] = yearMonth.split('-').map(Number);
+  const dt = new Date(y, m - 1 + deltaMonths, 1, 12, 0, 0, 0);
+  return getLocalYearMonth(dt);
+}
+
+/**
+ * Formats YYYY-MM as a human-friendly month label (e.g. "Dec 2026").
+ */
+export function formatYearMonthLabel(yearMonth: string): string {
+  if (!/^\d{4}-\d{2}$/.test(yearMonth)) return yearMonth;
+  const [y, m] = yearMonth.split('-').map(Number);
+  const dt = new Date(y, m - 1, 1, 12, 0, 0, 0);
+  return dt.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+}
+
+/**
  * Validates strict YYYY-MM-DD format and ensures the calendar date exists (e.g. rejects 2026-02-30).
  */
 export function isValidIsoDate(dateStr: string): boolean {
@@ -73,4 +93,55 @@ export function addMonthsClamped(dateStr: string, months: number): string {
   return `${targetYear}-${String(normalizedMonth + 1).padStart(2, '0')}-${String(
     clampedDay
   ).padStart(2, '0')}`;
+}
+
+export type DueStatusKind = 'overdue' | 'due_today' | 'due_soon' | 'upcoming';
+
+export interface DueStatusResult {
+  kind: DueStatusKind;
+  daysDelta: number;
+  label: string;
+}
+
+/**
+ * Classifies a YYYY-MM-DD due date relative to local calendar `todayStr`.
+ */
+export function getDueStatus(
+  nextDueDate: string | null | undefined,
+  todayStr: string = getLocalDateStr()
+): DueStatusResult | null {
+  if (!nextDueDate || !isValidIsoDate(nextDueDate) || !isValidIsoDate(todayStr)) {
+    return null;
+  }
+
+  const dueMs = parseLocalDate(nextDueDate, 12, 0).getTime();
+  const todayMs = parseLocalDate(todayStr, 12, 0).getTime();
+  const daysDelta = Math.round((dueMs - todayMs) / (24 * 60 * 60 * 1000));
+
+  if (daysDelta < 0) {
+    return {
+      kind: 'overdue',
+      daysDelta,
+      label: `Overdue by ${Math.abs(daysDelta)}d`,
+    };
+  }
+  if (daysDelta === 0) {
+    return {
+      kind: 'due_today',
+      daysDelta: 0,
+      label: 'Due today',
+    };
+  }
+  if (daysDelta <= 21) {
+    return {
+      kind: 'due_soon',
+      daysDelta,
+      label: `Due in ${daysDelta}d`,
+    };
+  }
+  return {
+    kind: 'upcoming',
+    daysDelta,
+    label: `Due in ${daysDelta}d`,
+  };
 }

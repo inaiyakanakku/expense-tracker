@@ -4,6 +4,7 @@ import { enqueueSyncOutbox } from './syncOutbox';
 import { ASSET_TEMPLATES, AssetTemplate } from '../constants/assetTemplates';
 import { computeNextDueDate } from '../services/notifications';
 import { scheduleBackgroundSync } from '../services/syncService';
+import { syncWarrantyScheduleForAsset } from './repositories/assetRepo';
 import { syncScheduleNotificationsById } from './repositories/scheduleRepo';
 import { getLocalDateStr } from '../utils/dates';
 
@@ -141,6 +142,16 @@ export async function createAssetFromTemplate(
         ]
       );
       await enqueueSyncOutbox(db, 'schedules', scheduleId, 'upsert', nowIso);
+    }
+
+    const warrantySchedId = await syncWarrantyScheduleForAsset(
+      db,
+      assetId,
+      input.warrantyExpiresOn ?? null,
+      nowIso
+    );
+    if (warrantySchedId) {
+      createdScheduleIds.push(warrantySchedId);
     }
   });
 

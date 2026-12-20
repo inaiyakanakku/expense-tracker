@@ -10,7 +10,9 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { getAssetTypeIcon } from '../../constants/uiIcons';
 import {
   AssetDetailRow,
   AssetScheduleRow,
@@ -18,16 +20,21 @@ import {
   archiveAsset,
   deactivateSchedule,
   getAssetDetailBundle,
+  markScheduleServiced,
   snoozeScheduleByDays,
 } from '../../db/repositories/assetRepo';
 import { exportAssetServiceReportPdf } from '../../services/exportService';
 import { useCurrency } from '../../hooks/useCurrency';
+import { useAppTheme } from '../../hooks/useAppTheme';
+import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
+import { getDueStatus, getLocalDateStr } from '../../utils/dates';
 import { formatInr } from '../../utils/money';
 
 export default function AssetDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   useCurrency();
+  const { colors: themeColors } = useAppTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const [asset, setAsset] = useState<AssetDetailRow | null>(null);
@@ -57,6 +64,18 @@ export default function AssetDetailScreen() {
       Alert.alert(
         'Snooze failed',
         err instanceof Error ? err.message : 'Unable to snooze schedule.'
+      );
+    }
+  }
+
+  async function handleMarkServiced(scheduleId: string) {
+    try {
+      await markScheduleServiced(scheduleId, getLocalDateStr());
+      await loadDetail();
+    } catch (err) {
+      Alert.alert(
+        'Update failed',
+        err instanceof Error ? err.message : 'Unable to mark schedule serviced.'
       );
     }
   }
@@ -139,10 +158,17 @@ export default function AssetDetailScreen() {
   const totalOwnershipMinor = asset.purchase_price_minor + runningSpendMinor;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: themeColors.bg }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={styles.heroCard}>
+        <View style={[styles.heroCard, shadows.card]}>
           <View style={styles.heroHeaderRow}>
+            <View style={styles.heroIconBadge}>
+              <Ionicons
+                name={getAssetTypeIcon(asset.asset_type)}
+                size={22}
+                color={colors.accentLightText}
+              />
+            </View>
             <View style={styles.heroTitleCol}>
               <Text style={styles.assetName}>{asset.name}</Text>
               <Text style={styles.metaSub}>
@@ -233,48 +259,80 @@ export default function AssetDetailScreen() {
             <Text style={styles.mutedText}>No active schedules yet.</Text>
           </View>
         ) : (
-          schedules.map((sched) => (
-            <View key={sched.id} style={styles.scheduleCard}>
-              <View style={styles.scheduleTop}>
-                <Text style={styles.scheduleTitle}>{sched.title}</Text>
-                <Text style={styles.scheduleDue}>
-                  {sched.next_due_date ? `Next: ${sched.next_due_date}` : 'Mileage-based'}
+          schedules.map((sched) => {
+            const dueStatus = getDueStatus(sched.next_due_date);
+            const isUrgent =
+              dueStatus?.kind === 'overdue' || dueStatus?.kind === 'due_today';
+
+            return (
+              <View key={sched.id} style={styles.scheduleCard}>
+                <View style={styles.scheduleTop}>
+                  <Text style={styles.scheduleTitle}>{sched.title}</Text>
+                  <Text style={styles.scheduleDue}>
+                    {sched.next_due_date ? `Next: ${sched.next_due_date}` : 'Mileage-based'}
+                  </Text>
+                </View>
+                {dueStatus ? (
+                  <View
+                    style={[
+                      styles.duePill,
+                      isUrgent ? styles.duePillUrgent : styles.duePillSoon,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.duePillText,
+                        isUrgent ? styles.duePillTextUrgent : styles.duePillTextSoon,
+                      ]}
+                    >
+                      {dueStatus.label}
+                    </Text>
+                  </View>
+                ) : null}
+                <Text style={styles.scheduleSub}>
+                  Last done: {sched.last_completed_on ?? 'Not logged'}
+                  {sched.next_due_km != null
+                    ? ` · Target: ${sched.next_due_km.toLocaleString()} km`
+                    : ''}
+                  {sched.snoozed_until ? ` · Snoozed until ${sched.snoozed_until}` : ''}
                 </Text>
+                <View style={styles.actionRow}>
+                  <Pressable
+                    style={styles.logBtn}
+                    onPress={() =>
+                      router.push({
+                        pathname: '/expense/add',
+                        params: {
+                          preselectedAssetId: asset.id,
+                          preselectedScheduleId: sched.id,
+                        },
+                      })
+                    }
+                  >
+                    <Text style={styles.logBtnText}>Log Expense & Reset</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.markServicedBtn}
+                    onPress={() => handleMarkServiced(sched.id)}
+                  >
+                    <Text style={styles.markServicedText}>Mark Serviced</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.snoozeBtn}
+                    onPress={() => handleSnoozeSchedule(sched.id)}
+                  >
+                    <Text style={styles.snoozeBtnText}>Snooze 7d</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.removeBtn}
+                    onPress={() => handleRemoveSchedule(sched)}
+                  >
+                    <Text style={styles.removeBtnText}>Remove</Text>
+                  </Pressable>
+                </View>
               </View>
-              <Text style={styles.scheduleSub}>
-                Last done: {sched.last_completed_on ?? 'Not logged'}
-                {sched.next_due_km != null
-                  ? ` · Target: ${sched.next_due_km.toLocaleString()} km`
-                  : ''}
-                {sched.snoozed_until ? ` · Snoozed until ${sched.snoozed_until}` : ''}
-              </Text>
-              <View style={styles.actionRow}>
-                <Pressable
-                  style={styles.logBtn}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/expense/add',
-                      params: {
-                        preselectedAssetId: asset.id,
-                        preselectedScheduleId: sched.id,
-                      },
-                    })
-                  }
-                >
-                  <Text style={styles.logBtnText}>Log Expense & Reset</Text>
-                </Pressable>
-                <Pressable style={styles.snoozeBtn} onPress={() => handleSnoozeSchedule(sched.id)}>
-                  <Text style={styles.snoozeBtnText}>Snooze 7d</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.removeBtn}
-                  onPress={() => handleRemoveSchedule(sched)}
-                >
-                  <Text style={styles.removeBtnText}>Remove</Text>
-                </Pressable>
-              </View>
-            </View>
-          ))
+            );
+          })
         )}
 
         <Text style={styles.sectionTitle}>Service & Expense Timeline ({history.length})</Text>
@@ -319,7 +377,16 @@ export default function AssetDetailScreen() {
         )}
       </ScrollView>
 
-      <View style={[styles.bottomBar, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
+      <View
+        style={[
+          styles.bottomBar,
+          {
+            backgroundColor: themeColors.surface,
+            borderTopColor: themeColors.border,
+            paddingBottom: Math.max(16, insets.bottom + 8),
+          },
+        ]}
+      >
         <Pressable
           style={styles.primaryFab}
           onPress={() =>
@@ -337,13 +404,13 @@ export default function AssetDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
+  container: { flex: 1, backgroundColor: colors.bg },
   centered: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  mutedText: { fontSize: 13, color: '#64748B' },
-  scrollContent: { padding: 16, paddingBottom: 100 },
+  mutedText: { fontSize: 13, color: colors.textMuted },
+  scrollContent: { padding: spacing.lg, paddingBottom: 110 },
   heroCard: {
-    backgroundColor: '#0F172A',
-    borderRadius: 18,
+    backgroundColor: colors.heroBg,
+    borderRadius: radii.xl,
     padding: 18,
     marginBottom: 18,
   },
@@ -351,61 +418,75 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    gap: 8,
+    gap: 10,
+  },
+  heroIconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.md,
+    backgroundColor: colors.heroSurface,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   heroTitleCol: { flex: 1 },
   heroActionGroup: { flexDirection: 'row', gap: 6 },
   heroMiniBtn: {
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.heroSurface,
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: radii.sm,
   },
-  heroMiniBtnText: { color: '#E2E8F0', fontSize: 11, fontWeight: '700' },
-  heroArchiveBtn: { backgroundColor: '#3F1D24' },
-  heroArchiveText: { color: '#FECACA', fontSize: 11, fontWeight: '700' },
-  assetName: { fontSize: 22, fontWeight: '700', color: '#FFFFFF' },
-  metaSub: { fontSize: 12, color: '#94A3B8', marginTop: 4, marginBottom: 14 },
+  heroMiniBtnText: { color: colors.textOnDarkMuted, fontSize: 11, fontWeight: '700' },
+  heroArchiveBtn: { backgroundColor: colors.dangerDarkBg },
+  heroArchiveText: { color: colors.dangerBorder, fontSize: 11, fontWeight: '700' },
+  assetName: { fontSize: 22, fontWeight: '800', color: colors.textOnDark },
+  metaSub: { fontSize: 12, color: colors.textSubtle, marginTop: 4, marginBottom: 14 },
   statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   statCell: {
     width: '47%',
-    backgroundColor: '#1E293B',
-    borderRadius: 12,
+    backgroundColor: colors.heroSurface,
+    borderRadius: radii.md,
     padding: 10,
   },
-  statLabel: { fontSize: 11, color: '#94A3B8' },
-  statValue: { fontSize: 15, fontWeight: '700', color: '#FFFFFF', marginTop: 2 },
+  statLabel: { fontSize: 11, color: colors.textSubtle },
+  statValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.textOnDark,
+    marginTop: 2,
+    fontVariant: [...tabularNums],
+  },
   vendorRow: {
     marginTop: 12,
     backgroundColor: '#134E4A',
     padding: 10,
     borderRadius: 10,
   },
-  vendorText: { fontSize: 12, fontWeight: '600', color: '#CCFBF1' },
+  vendorText: { fontSize: 12, fontWeight: '600', color: colors.accentSoft },
   exportPdfBtn: {
     marginTop: 10,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.heroSurface,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: colors.heroBorder,
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
   },
-  exportPdfBtnText: { color: '#E2E8F0', fontSize: 12, fontWeight: '700' },
+  exportPdfBtnText: { color: colors.textOnDarkMuted, fontSize: 12, fontWeight: '700' },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 10,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#0F172A', marginBottom: 8 },
-  addScheduleLink: { fontSize: 13, fontWeight: '700', color: '#0D9488', marginBottom: 8 },
+  sectionTitle: { fontSize: 15, fontWeight: '700', color: colors.text, marginBottom: 8 },
+  addScheduleLink: { fontSize: 13, fontWeight: '700', color: colors.accent, marginBottom: 8 },
   scheduleCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     marginBottom: 10,
   },
   scheduleTop: {
@@ -414,20 +495,41 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  scheduleTitle: { fontSize: 14, fontWeight: '700', color: '#0F172A', flex: 1 },
-  scheduleDue: { fontSize: 12, fontWeight: '700', color: '#0D9488' },
-  scheduleSub: { fontSize: 12, color: '#64748B', marginTop: 4, marginBottom: 10 },
-  actionRow: { flexDirection: 'row', gap: 8 },
+  scheduleTitle: { fontSize: 14, fontWeight: '700', color: colors.text, flex: 1 },
+  scheduleDue: { fontSize: 12, fontWeight: '700', color: colors.accent },
+  duePill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+    marginTop: 6,
+  },
+  duePillUrgent: { backgroundColor: colors.dangerBg },
+  duePillSoon: { backgroundColor: colors.accentSoft },
+  duePillText: { fontSize: 11, fontWeight: '700' },
+  duePillTextUrgent: { color: colors.dangerText },
+  duePillTextSoon: { color: colors.accentStrong },
+  scheduleSub: { fontSize: 12, color: colors.textMuted, marginTop: 6, marginBottom: 10 },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   logBtn: {
-    flex: 1,
-    backgroundColor: '#0F172A',
+    flexGrow: 1,
+    backgroundColor: colors.heroBg,
+    paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 9,
     alignItems: 'center',
   },
-  logBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  logBtnText: { color: colors.textOnDark, fontSize: 12, fontWeight: '700' },
+  markServicedBtn: {
+    backgroundColor: colors.accentSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 9,
+    justifyContent: 'center',
+  },
+  markServicedText: { color: colors.accentStrong, fontSize: 12, fontWeight: '700' },
   snoozeBtn: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: colors.surfaceTint,
     paddingHorizontal: 12,
     paddingVertical: 9,
     borderRadius: 9,
@@ -435,50 +537,55 @@ const styles = StyleSheet.create({
   },
   snoozeBtnText: { color: '#334155', fontSize: 12, fontWeight: '600' },
   removeBtn: {
-    backgroundColor: '#FEF2F2',
+    backgroundColor: colors.dangerBg,
     paddingHorizontal: 10,
     paddingVertical: 9,
     borderRadius: 9,
     justifyContent: 'center',
   },
-  removeBtnText: { color: '#991B1B', fontSize: 12, fontWeight: '600' },
+  removeBtnText: { color: colors.dangerText, fontSize: 12, fontWeight: '600' },
   emptyBox: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    backgroundColor: colors.surface,
+    borderRadius: radii.md,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     marginBottom: 16,
   },
   historyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: colors.border,
     marginBottom: 10,
   },
   historyTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  historyTitle: { fontSize: 14, fontWeight: '700', color: '#0F172A', textTransform: 'capitalize' },
-  historyDate: { fontSize: 12, color: '#64748B', marginTop: 2 },
-  historyAmount: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
-  historyNotes: { fontSize: 12, color: '#475569', marginTop: 6 },
+  historyTitle: { fontSize: 14, fontWeight: '700', color: colors.text, textTransform: 'capitalize' },
+  historyDate: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
+  historyAmount: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.text,
+    fontVariant: [...tabularNums],
+  },
+  historyNotes: { fontSize: 12, color: colors.textSecondary, marginTop: 6 },
   receiptThumb: { width: '100%', height: 140, borderRadius: 10, marginTop: 10 },
   bottomBar: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    padding: 16,
-    backgroundColor: '#FFFFFF',
+    padding: spacing.lg,
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: colors.border,
   },
   primaryFab: {
-    backgroundColor: '#0D9488',
-    borderRadius: 12,
+    backgroundColor: colors.accent,
+    borderRadius: radii.md,
     paddingVertical: 14,
     alignItems: 'center',
   },
-  primaryFabText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  primaryFabText: { color: colors.textOnDark, fontSize: 14, fontWeight: '700' },
 });

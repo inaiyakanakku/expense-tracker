@@ -1,37 +1,73 @@
 import React from 'react';
-import { Text, StyleSheet } from 'react-native';
-import { Tabs } from 'expo-router';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Tabs, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppTheme } from '../../hooks/useAppTheme';
+import { radii } from '../../theme/tokens';
 
-function TabBadgeIcon({ label, focused }: { label: string; focused: boolean }) {
+type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
+
+function TabIcon({
+  focused,
+  activeName,
+  inactiveName,
+}: {
+  focused: boolean;
+  activeName: IoniconName;
+  inactiveName: IoniconName;
+}) {
+  const { colors } = useAppTheme();
   return (
-    <Text style={[styles.tabIconText, focused && styles.tabIconTextFocused]}>
-      {label}
-    </Text>
+    <View
+      style={[
+        styles.iconWrap,
+        focused && { backgroundColor: colors.accentSoft },
+      ]}
+    >
+      <Ionicons
+        name={focused ? activeName : inactiveName}
+        size={20}
+        color={focused ? colors.accentStrong : colors.textMuted}
+      />
+    </View>
   );
 }
 
 export default function TabsLayout() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
 
   return (
     <Tabs
       screenOptions={{
-        headerStyle: { backgroundColor: '#FFFFFF' },
-        headerTintColor: '#0F172A',
-        headerTitleStyle: { fontWeight: '700' },
-        tabBarActiveTintColor: '#0F172A',
-        tabBarInactiveTintColor: '#64748B',
+        headerStyle: { backgroundColor: colors.surface },
+        headerTintColor: colors.text,
+        headerTitleStyle: { fontWeight: '800', fontSize: 18 },
+        headerShadowVisible: false,
+        headerRight: () => (
+          <Pressable
+            accessibilityLabel="Open Settings"
+            style={styles.settingsBtn}
+            onPress={() => router.push('/settings')}
+          >
+            <Ionicons name="settings-outline" size={21} color={colors.text} />
+          </Pressable>
+        ),
+        tabBarActiveTintColor: colors.text,
+        tabBarInactiveTintColor: colors.textMuted,
         tabBarStyle: {
-          backgroundColor: '#FFFFFF',
-          borderTopColor: '#E2E8F0',
-          height: 58 + insets.bottom,
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
+          borderTopWidth: 1,
+          height: 62 + insets.bottom,
           paddingBottom: Math.max(8, insets.bottom),
           paddingTop: 6,
         },
         tabBarLabelStyle: {
-          fontSize: 12,
-          fontWeight: '600',
+          fontSize: 11,
+          fontWeight: '700',
         },
       }}
     >
@@ -40,7 +76,9 @@ export default function TabsLayout() {
         options={{
           title: 'Ledger',
           tabBarLabel: 'Ledger',
-          tabBarIcon: ({ focused }) => <TabBadgeIcon label="₹" focused={focused} />,
+          tabBarIcon: ({ focused }) => (
+            <TabIcon focused={focused} activeName="wallet" inactiveName="wallet-outline" />
+          ),
         }}
       />
       <Tabs.Screen
@@ -48,7 +86,13 @@ export default function TabsLayout() {
         options={{
           title: 'Assets',
           tabBarLabel: 'Assets',
-          tabBarIcon: ({ focused }) => <TabBadgeIcon label="⚙" focused={focused} />,
+          tabBarIcon: ({ focused }) => (
+            <TabIcon
+              focused={focused}
+              activeName="car-sport"
+              inactiveName="car-sport-outline"
+            />
+          ),
         }}
       />
       <Tabs.Screen
@@ -56,7 +100,13 @@ export default function TabsLayout() {
         options={{
           title: 'Insights',
           tabBarLabel: 'Insights',
-          tabBarIcon: ({ focused }) => <TabBadgeIcon label="◔" focused={focused} />,
+          tabBarIcon: ({ focused }) => (
+            <TabIcon
+              focused={focused}
+              activeName="analytics"
+              inactiveName="analytics-outline"
+            />
+          ),
         }}
       />
     </Tabs>
@@ -64,12 +114,13 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
-  tabIconText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#64748B',
+  iconWrap: {
+    paddingHorizontal: 14,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
   },
-  tabIconTextFocused: {
-    color: '#0D9488',
+  settingsBtn: {
+    marginRight: 14,
+    padding: 6,
   },
 });

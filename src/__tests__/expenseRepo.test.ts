@@ -5,8 +5,13 @@ import {
   deleteExpenseWithScheduleRecalc,
   updateExpenseWithScheduleRecalc,
 } from '../db/repositories/expenseRepo';
-import { getDueSoonSchedules, snoozeScheduleByDays } from '../db/repositories/assetRepo';
-import { seedDefaultCategories } from '../db/seed';
+import {
+  getDueSoonSchedules,
+  markScheduleServiced,
+  snoozeScheduleByDays,
+  updateAssetDetails,
+} from '../db/repositories/assetRepo';
+import { createAssetFromTemplate, seedDefaultCategories } from '../db/seed';
 import { getLocalDatePlusDays } from '../utils/dates';
 
 jest.mock('../db/client', () => ({
@@ -321,5 +326,82 @@ describe('expenseRepo & assetRepo SQLite integration', () => {
       `SELECT operation FROM sync_outbox WHERE id = 'expenses:e-sync-1'`
     );
     expect(outboxRow.operation).toBe('delete');
+  });
+
+  it('automatically syncs Warranty Expiry schedule on asset create, update, and clear', async () => {
+    const assetId = await createAssetFromTemplate({
+      assetType: 'split_ac',
+      customName: 'Bedroom AC',
+      purchaseDate: '2026-06-01',
+      purchasePriceMinor: 4200000,
+      warrantyExpiresOn: '2028-06-01',
+    });
+
+    let warrantySched = await adapter.getFirstAsync<any>(
+      `SELECT id, schedule_kind, fixed_due_date, next_due_date, lead_days, is_active
+       FROM maintenance_schedules
+       WHERE asset_id = ? AND title = 'Warranty Expiry'`,
+      [assetId]
+    );
+    expect(warrantySched).toEqual(
+      expect.objectContaining({
+        schedule_kind: 'fixed_date',
+        fixed_due_date: '2028-06-01',
+        next_due_date: '2028-06-01',
+        lead_days: 30,
+        is_active: 1,
+      })
+    );
+
+    const warrantyId = warrantySched.id;
+
+    await updateAssetDetails({
+      id: assetId,
+      name: 'Bedroom AC',
+      purchasePriceMinor: 4200000,
+      warrantyExpiresOn: '2029-06-01',
+    });
+    warrantySched = await adapter.getFirstAsync<any>(
+      `SELECT fixed_due_date, next_due_date, is_active FROM maintenance_schedules WHERE id = ?`,
+      [warrantyId]
+    );
+    expect(warrantySched).toEqual({
+      fixed_due_date: '2029-06-01',
+      next_due_date: '2029-06-01',
+      is_active: 1,
+    });
+
+    await updateAssetDetails({
+      id: assetId,
+      name: 'Bedroom AC',
+      purchasePriceMinor: 4200000,
+      warrantyExpiresOn: null,
+    });
+    warrantySched = await adapter.getFirstAsync<any>(
+      `SELECT is_active FROM maintenance_schedules WHERE id = ?`,
+      [warrantyId]
+    );
+    expect(warrantySched.is_active).toBe(0);
+  });
+
+  it('marks schedule serviced at zero cost, advancing due dates and clearing snooze', async () => {
+    await snoozeScheduleByDays('s1', 7);
+    await markScheduleServiced('s1', '2026-07-15', 14800);
+
+    const sched = await adapter.getFirstAsync<any>(
+      `SELECT last_completed_on, next_due_date, next_due_km, snoozed_until
+       FROM maintenance_schedules WHERE id = 's1'`
+    );
+    expect(sched).toEqual({
+      last_completed_on: '2026-07-15',
+      next_due_date: '2026-11-15',
+      next_due_km: 17800,
+      snoozed_until: null,
+    });
+
+    const asset = await adapter.getFirstAsync<any>(
+      `SELECT current_odometer_km FROM assets WHERE id = 'a1'`
+    );
+    expect(asset.current_odometer_km).toBe(14800);
   });
 });

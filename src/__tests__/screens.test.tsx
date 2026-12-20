@@ -11,6 +11,7 @@ import {
   getAssetsWithOwnershipStats,
   getDueSoonSchedules,
   getMonthlySpendSummary,
+  markScheduleServiced,
   snoozeScheduleByDays,
 } from '../db/repositories/assetRepo';
 import { getMonthlyCategorySpend, listExpenses } from '../db/repositories/expenseRepo';
@@ -42,6 +43,7 @@ jest.mock('../db/repositories/assetRepo', () => ({
   getDueSoonSchedules: jest.fn(),
   getAssetsWithOwnershipStats: jest.fn(),
   getAssetDetailBundle: jest.fn(),
+  markScheduleServiced: jest.fn().mockResolvedValue(undefined),
   snoozeScheduleByDays: jest.fn(),
   deactivateSchedule: jest.fn(),
   archiveAsset: jest.fn(),
@@ -128,7 +130,7 @@ describe('Core screens UI integration', () => {
     });
   });
 
-  it('AssetsHubScreen renders ownership metrics and warranty status', async () => {
+  it('AssetsHubScreen renders ownership metrics, warranty status, and category filters', async () => {
     (getAssetsWithOwnershipStats as jest.Mock).mockResolvedValue([
       {
         id: 'a1',
@@ -142,16 +144,36 @@ describe('Core screens UI integration', () => {
         total_running_minor: 170000,
         next_due_date: '2027-03-01',
       },
+      {
+        id: 'a2',
+        name: 'Activa 6G',
+        asset_type: 'vehicle_2w',
+        purchase_price_minor: 8500000,
+        warranty_expires_on: null,
+        routine_service_minor: 0,
+        repair_minor: 0,
+        fuel_minor: 0,
+        total_running_minor: 0,
+        next_due_date: null,
+      },
     ]);
 
     await render(<AssetsHubScreen />);
 
     await waitFor(() => {
       expect(screen.getByText('Living Room AC')).toBeTruthy();
+      expect(screen.getByText('Activa 6G')).toBeTruthy();
       expect(screen.getByText('Warranty until 2099-01-01')).toBeTruthy();
-      expect(screen.getByText('₹1,700')).toBeTruthy();
-      expect(screen.getByText('₹41,700')).toBeTruthy();
+      expect(screen.getAllByText('₹1,700').length).toBeGreaterThanOrEqual(2);
     });
+
+    await fireEvent.press(screen.getByText('Appliances'));
+    expect(screen.getByText('Living Room AC')).toBeTruthy();
+    expect(screen.queryByText('Activa 6G')).toBeNull();
+
+    await fireEvent.press(screen.getByText('Vehicles'));
+    expect(screen.getByText('Activa 6G')).toBeTruthy();
+    expect(screen.queryByText('Living Room AC')).toBeNull();
   });
 
   it('AssetDetailScreen supports snooze, PDF export, and archiving', async () => {
@@ -196,6 +218,9 @@ describe('Core screens UI integration', () => {
       expect(screen.getByText('Engine Oil')).toBeTruthy();
     });
 
+    await fireEvent.press(screen.getByText('Mark Serviced'));
+    expect(markScheduleServiced).toHaveBeenCalledWith('s1', expect.any(String));
+
     await fireEvent.press(screen.getByText('Snooze 7d'));
     expect(snoozeScheduleByDays).toHaveBeenCalledWith('s1', 7);
 
@@ -222,7 +247,10 @@ describe('Core screens UI integration', () => {
         email: 'user@example.com',
         displayName: 'Test User',
         mobile: '+91 9876543210',
+        city: 'Bengaluru',
+        photoUrl: null,
         currency: 'INR',
+        theme: 'system',
         pendingCount: 3,
         lastSyncedAt: null,
         lastError: null,
@@ -257,7 +285,7 @@ describe('Core screens UI integration', () => {
       expect(screen.getByText('Offline')).toBeTruthy();
       expect(screen.getByText('Pending changes: 3')).toBeTruthy();
       expect(screen.getByText('Signed in as Test User (user@example.com)')).toBeTruthy();
-      expect(screen.getByText('Mobile: +91 9876543210 · Currency: INR')).toBeTruthy();
+      expect(screen.getByText('Mobile: +91 9876543210 · Bengaluru · Currency: INR')).toBeTruthy();
     });
   });
 });

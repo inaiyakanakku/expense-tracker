@@ -99,3 +99,44 @@ export async function deleteAttachmentById(attachmentId: string): Promise<void> 
     deleteLocalReceiptFile(row.local_uri);
   }
 }
+
+function getAvatarsDirectory(): Directory {
+  return new Directory(Paths.document, 'avatars');
+}
+
+function ensureAvatarsDirectory(): Directory {
+  const dir = getAvatarsDirectory();
+  if (!dir.exists) {
+    dir.create({ intermediates: true, idempotent: true });
+  }
+  return dir;
+}
+
+export async function saveCompressedAvatar(sourceUri: string): Promise<string> {
+  const avatarsDir = ensureAvatarsDirectory();
+  const context = ImageManipulator.manipulate(sourceUri);
+  const rendered = await context.resize({ width: 400 }).renderAsync();
+  const saved = await rendered.saveAsync({
+    compress: 0.7,
+    format: SaveFormat.JPEG,
+  });
+
+  const avatarId = Crypto.randomUUID();
+  const sourceFile = new File(saved.uri);
+  const destFile = new File(avatarsDir, `${avatarId}.jpg`);
+  await sourceFile.move(destFile);
+  return destFile.uri;
+}
+
+export function deleteLocalAvatarFile(localUri: string | null | undefined): void {
+  try {
+    const avatarsDirUri = getAvatarsDirectory().uri;
+    if (!localUri || !localUri.startsWith(avatarsDirUri)) return;
+    const file = new File(localUri);
+    if (file.exists) {
+      file.delete();
+    }
+  } catch {
+    // Ignore cleanup errors for missing avatar files.
+  }
+}

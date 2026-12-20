@@ -29,6 +29,7 @@ import {
 } from '../constants/currencies';
 import { getDb } from '../db/client';
 import { SyncEntityType } from '../db/syncOutbox';
+import { ThemeMode, getAppThemeMode, normalizeThemeMode, setAppThemeMode } from '../theme/tokens';
 import { getActiveCurrencyCode, setActiveCurrencyCode } from '../utils/money';
 import {
   getFirebaseAuth,
@@ -43,7 +44,9 @@ export interface UserProfile {
   name: string | null;
   mobile: string | null;
   email: string | null;
+  city: string | null;
   currency: CurrencyCode;
+  theme: ThemeMode;
   photoUrl: string | null;
   authProvider: string | null;
 }
@@ -70,7 +73,10 @@ export interface SyncStatus {
   email: string | null;
   displayName: string | null;
   mobile: string | null;
+  city: string | null;
+  photoUrl: string | null;
   currency: CurrencyCode;
+  theme: ThemeMode;
   pendingCount: number;
   lastSyncedAt: string | null;
   lastError: string | null;
@@ -136,23 +142,44 @@ export async function loadSavedCurrencyPreference(): Promise<CurrencyCode> {
   }
 }
 
+export async function loadSavedThemePreference(): Promise<ThemeMode> {
+  try {
+    const db = await getDb();
+    const saved = await getMeta(db, 'preferred_theme');
+    return setAppThemeMode(saved ?? 'system');
+  } catch {
+    return getAppThemeMode();
+  }
+}
+
+function isRemoteHttpUrl(url: string | null | undefined): boolean {
+  return Boolean(url && (url.startsWith('https://') || url.startsWith('http://')));
+}
+
 async function readLocalProfile(db: SQLiteDatabase, user?: User | null): Promise<UserProfile> {
-  const [name, mobile, email, currencyMeta, photoUrl, authProvider] = await Promise.all([
-    getMeta(db, 'profile_name'),
-    getMeta(db, 'profile_mobile'),
-    getMeta(db, 'profile_email'),
-    getMeta(db, 'preferred_currency'),
-    getMeta(db, 'profile_photo_url'),
-    getMeta(db, 'profile_auth_provider'),
-  ]);
+  const [name, mobile, email, city, currencyMeta, themeMeta, localAvatar, photoUrl, authProvider] =
+    await Promise.all([
+      getMeta(db, 'profile_name'),
+      getMeta(db, 'profile_mobile'),
+      getMeta(db, 'profile_email'),
+      getMeta(db, 'profile_city'),
+      getMeta(db, 'preferred_currency'),
+      getMeta(db, 'preferred_theme'),
+      getMeta(db, 'profile_local_avatar_uri'),
+      getMeta(db, 'profile_photo_url'),
+      getMeta(db, 'profile_auth_provider'),
+    ]);
 
   const currency = normalizeCurrencyCode(currencyMeta ?? getActiveCurrencyCode());
+  const theme = normalizeThemeMode(themeMeta ?? getAppThemeMode());
   return {
     name: cleanOptionalText(name ?? user?.displayName ?? null, 120),
     mobile: cleanOptionalText(mobile, 30),
     email: cleanOptionalText(email ?? user?.email ?? null, 320),
+    city: cleanOptionalText(city, 100),
     currency,
-    photoUrl: cleanOptionalText(photoUrl ?? user?.photoURL ?? null, 500),
+    theme,
+    photoUrl: cleanOptionalText(localAvatar ?? photoUrl ?? user?.photoURL ?? null, 500),
     authProvider: cleanOptionalText(
       authProvider ?? user?.providerData?.[0]?.providerId ?? null,
       40
@@ -160,7 +187,10 @@ async function readLocalProfile(db: SQLiteDatabase, user?: User | null): Promise
   };
 }
 
-async function writeLocalProfile(db: SQLiteDatabase, profile: Partial<UserProfile>): Promise<void> {
+async function writeLocalProfile(
+  db: SQLiteDatabase,
+  profile: Partial<UserProfile> & { localAvatarUri?: string | null }
+): Promise<void> {
   if (profile.name !== undefined) {
     await setMeta(db, 'profile_name', cleanOptionalText(profile.name, 120));
   }
@@ -170,13 +200,30 @@ async function writeLocalProfile(db: SQLiteDatabase, profile: Partial<UserProfil
   if (profile.email !== undefined) {
     await setMeta(db, 'profile_email', cleanOptionalText(profile.email, 320));
   }
+  if (profile.city !== undefined) {
+    await setMeta(db, 'profile_city', cleanOptionalText(profile.city, 100));
+  }
   if (profile.currency !== undefined) {
     const normalized = normalizeCurrencyCode(profile.currency);
     await setMeta(db, 'preferred_currency', normalized);
     setActiveCurrencyCode(normalized);
   }
+  if (profile.theme !== undefined) {
+    const normalizedTheme = normalizeThemeMode(profile.theme);
+    await setMeta(db, 'preferred_theme', normalizedTheme);
+    setAppThemeMode(normalizedTheme);
+  }
+  if (profile.localAvatarUri !== undefined) {
+    await setMeta(
+      db,
+      'profile_local_avatar_uri',
+      cleanOptionalText(profile.localAvatarUri, 500)
+    );
+  }
   if (profile.photoUrl !== undefined) {
-    await setMeta(db, 'profile_photo_url', cleanOptionalText(profile.photoUrl, 500));
+    if (profile.photoUrl === null || isRemoteHttpUrl(profile.photoUrl)) {
+      await setMeta(db, 'profile_photo_url', cleanOptionalText(profile.photoUrl, 500));
+    }
   }
   if (profile.authProvider !== undefined) {
     await setMeta(db, 'profile_auth_provider', cleanOptionalText(profile.authProvider, 40));
@@ -223,7 +270,10 @@ export async function getSyncStatus(): Promise<SyncStatus> {
       email: profile.email ?? user?.email ?? null,
       displayName: profile.name,
       mobile: profile.mobile,
+      city: profile.city,
+      photoUrl: profile.photoUrl,
       currency: profile.currency,
+      theme: profile.theme,
       pendingCount: pendingRow?.count ?? 0,
       lastSyncedAt,
       lastError,
@@ -238,7 +288,10 @@ export async function getSyncStatus(): Promise<SyncStatus> {
       email: user?.email ?? null,
       displayName: cleanOptionalText(user?.displayName ?? null, 120),
       mobile: null,
+      city: null,
+      photoUrl: cleanOptionalText(user?.photoURL ?? null, 500),
       currency: getActiveCurrencyCode(),
+      theme: getAppThemeMode(),
       pendingCount: 0,
       lastSyncedAt: null,
       lastError: null,
@@ -691,15 +744,29 @@ export async function syncNow(_reason = 'manual'): Promise<SyncResult> {
           const remoteCurrency = isSupportedCurrency(remoteData.currency)
             ? remoteData.currency
             : undefined;
+          const remoteTheme =
+            typeof remoteData.theme === 'string'
+              ? normalizeThemeMode(remoteData.theme)
+              : undefined;
           mergedProfile = {
             name: cleanOptionalText(localProfile.name ?? remoteData.name ?? user.displayName, 120),
             mobile: cleanOptionalText(localProfile.mobile ?? remoteData.mobile, 30),
             email: cleanOptionalText(user.email ?? remoteData.email ?? localProfile.email, 320),
+            city: cleanOptionalText(localProfile.city ?? remoteData.city, 100),
             currency:
               (await getMeta(db, 'preferred_currency')) && localProfile.name
                 ? localProfile.currency
                 : remoteCurrency ?? localProfile.currency,
-            photoUrl: cleanOptionalText(user.photoURL ?? remoteData.photoUrl ?? localProfile.photoUrl, 500),
+            theme:
+              (await getMeta(db, 'preferred_theme'))
+                ? localProfile.theme
+                : remoteTheme ?? localProfile.theme,
+            photoUrl: cleanOptionalText(
+              isRemoteHttpUrl(localProfile.photoUrl)
+                ? localProfile.photoUrl
+                : user.photoURL ?? remoteData.photoUrl ?? localProfile.photoUrl,
+              500
+            ),
             authProvider: cleanOptionalText(
               localProfile.authProvider ??
                 remoteData.authProvider ??
@@ -713,14 +780,22 @@ export async function syncNow(_reason = 'manual'): Promise<SyncResult> {
         }
       }
 
+      const remotePhotoUrl = isRemoteHttpUrl(mergedProfile.photoUrl)
+        ? mergedProfile.photoUrl
+        : isRemoteHttpUrl(user.photoURL)
+        ? user.photoURL
+        : null;
+
       await setDoc(
         userDocRef,
         {
           name: mergedProfile.name,
           mobile: mergedProfile.mobile,
           email: mergedProfile.email ?? user.email ?? null,
+          city: mergedProfile.city,
           currency: mergedProfile.currency,
-          photoUrl: mergedProfile.photoUrl,
+          theme: mergedProfile.theme,
+          photoUrl: remotePhotoUrl,
           authProvider: mergedProfile.authProvider,
           updatedAt: new Date().toISOString(),
         },
@@ -766,13 +841,21 @@ export function scheduleBackgroundSync(delayMs = 400): void {
 export async function updateUserProfile(updates: {
   name?: string | null;
   mobile?: string | null;
+  city?: string | null;
   currency?: CurrencyCode;
+  theme?: ThemeMode;
+  localAvatarUri?: string | null;
 }): Promise<UserProfile> {
   const db = await getDb();
-  const payload: Partial<UserProfile> = {};
+  const payload: Partial<UserProfile> & { localAvatarUri?: string | null } = {};
   if (updates.name !== undefined) payload.name = cleanOptionalText(updates.name, 120);
   if (updates.mobile !== undefined) payload.mobile = cleanOptionalText(updates.mobile, 30);
+  if (updates.city !== undefined) payload.city = cleanOptionalText(updates.city, 100);
   if (updates.currency !== undefined) payload.currency = normalizeCurrencyCode(updates.currency);
+  if (updates.theme !== undefined) payload.theme = normalizeThemeMode(updates.theme);
+  if (updates.localAvatarUri !== undefined) {
+    payload.localAvatarUri = cleanOptionalText(updates.localAvatarUri, 500);
+  }
 
   await writeLocalProfile(db, payload);
 
@@ -785,14 +868,22 @@ export async function updateUserProfile(updates: {
   }
 
   if (user && cachedOnline) {
+    const remotePhotoUrl = isRemoteHttpUrl(nextProfile.photoUrl)
+      ? nextProfile.photoUrl
+      : isRemoteHttpUrl(user.photoURL)
+      ? user.photoURL
+      : null;
+
     await setDoc(
       doc(getFirestoreDb(), 'users', user.uid),
       {
         name: nextProfile.name,
         mobile: nextProfile.mobile,
         email: nextProfile.email ?? user.email ?? null,
+        city: nextProfile.city,
         currency: nextProfile.currency,
-        photoUrl: nextProfile.photoUrl,
+        theme: nextProfile.theme,
+        photoUrl: remotePhotoUrl,
         authProvider: nextProfile.authProvider,
         updatedAt: new Date().toISOString(),
       },

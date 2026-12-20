@@ -1,6 +1,7 @@
 import {
   addDaysToDateStr,
   addMonthsClamped,
+  getDueStatus,
   getLocalDateStr,
   isValidIsoDate,
   parseLocalDate,
@@ -91,6 +92,26 @@ describe('dates, money, and schedule math', () => {
       now
     );
     expect(fallback && getLocalDateStr(fallback)).toBe('2026-06-13');
+  });
+
+  it('classifies overdue, due today, due soon, and upcoming schedule dates', () => {
+    expect(getDueStatus('2026-12-10', '2026-12-20')).toEqual({
+      kind: 'overdue',
+      daysDelta: -10,
+      label: 'Overdue by 10d',
+    });
+    expect(getDueStatus('2026-12-20', '2026-12-20')).toEqual({
+      kind: 'due_today',
+      daysDelta: 0,
+      label: 'Due today',
+    });
+    expect(getDueStatus('2026-12-25', '2026-12-20')).toEqual({
+      kind: 'due_soon',
+      daysDelta: 5,
+      label: 'Due in 5d',
+    });
+    expect(getDueStatus('2027-02-01', '2026-12-20')?.kind).toBe('upcoming');
+    expect(getDueStatus(null, '2026-12-20')).toBeNull();
   });
 
   it('includes all 8 asset templates', () => {
