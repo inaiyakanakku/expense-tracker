@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { getAssetTypeIcon, getCategoryIcon } from '../../constants/uiIcons';
 import { getDueSoonSchedules, getMonthlySpendSummary } from '../../db/repositories/assetRepo';
 import { ExpenseListItem, listExpenses } from '../../db/repositories/expenseRepo';

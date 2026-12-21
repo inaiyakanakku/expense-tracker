@@ -49,12 +49,29 @@ jobs:
       - name: Expo prebuild (Android)
         run: npx expo prebuild --platform android --no-install
 
+      - name: Enable APK size optimizations (R8, shrinkResources, compressed native libs)
+        run: |
+          {
+            echo ""
+            echo "android.enableMinifyInReleaseBuilds=true"
+            echo "android.enableShrinkResourcesInReleaseBuilds=true"
+            echo "android.enablePngCrunchInReleaseBuilds=true"
+            echo "expo.useLegacyPackaging=true"
+          } >> android/gradle.properties
+          cat <<'EOF' >> android/app/proguard-rules.pro
+          -keep class com.google.android.gms.** { *; }
+          -keep class com.reactnativegooglesignin.** { *; }
+          -dontwarn com.google.android.gms.**
+          EOF
+
       - name: Build release APK
         working-directory: android
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
 
       - name: Prepare APK artifact
-        run: cp android/app/build/outputs/apk/release/app-release.apk SpendCare.apk
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk SpendCare.apk
+          ls -lh SpendCare.apk
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -66,9 +83,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          APK_SIZE=$(du -h SpendCare.apk | cut -f1)
           gh release delete apk-latest --yes || true
           git push origin :refs/tags/apk-latest || true
           gh release create apk-latest SpendCare.apk \
             --target "${{ github.sha }}" \
             --title "SpendCare Android APK" \
-            --notes "Automated SpendCare Android APK build from commit ${{ github.sha }}"
+            --notes "Automated optimized SpendCare Android APK (${APK_SIZE}, arm64-v8a, R8 + shrinkResources) from commit ${{ github.sha }}"

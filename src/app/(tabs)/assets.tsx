@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { getAssetTypeIcon } from '../../constants/uiIcons';
 import { getAssetsWithOwnershipStats } from '../../db/repositories/assetRepo';
 import { useCurrency } from '../../hooks/useCurrency';

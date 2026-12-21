@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { CurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/currencies';
 import { getAssetsWithOwnershipStats, getDueSoonSchedules } from '../../db/repositories/assetRepo';
 import { CategorySpendRow, getMonthlyCategorySpend } from '../../db/repositories/expenseRepo';
