@@ -18,6 +18,18 @@ import { CurrencyCode, SUPPORTED_CURRENCIES } from '../constants/currencies';
 import { useAppTheme } from '../hooks/useAppTheme';
 import { deleteLocalAvatarFile, saveCompressedAvatar } from '../services/attachments';
 import {
+  HouseholdInfo,
+  createHousehold,
+  joinHouseholdByCode,
+  leaveHousehold,
+  subscribeHouseholdInfo,
+} from '../services/householdService';
+import {
+  ReceiptSyncSummary,
+  getReceiptSyncSummary,
+  syncPendingReceiptMetadata,
+} from '../services/receiptSync';
+import {
   SyncStatus,
   signOutFirebase,
   subscribeSyncStatus,
@@ -46,6 +58,18 @@ export default function SettingsScreen() {
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [household, setHousehold] = useState<HouseholdInfo | null>(null);
+  const [householdNameInput, setHouseholdNameInput] = useState('');
+  const [inviteCodeInput, setInviteCodeInput] = useState('');
+  const [householdBusy, setHouseholdBusy] = useState(false);
+  const [receiptSummary, setReceiptSummary] = useState<ReceiptSyncSummary | null>(null);
+  const [syncingReceipts, setSyncingReceipts] = useState(false);
+
+  useEffect(() => {
+    const unsub = subscribeHouseholdInfo(setHousehold);
+    getReceiptSyncSummary().then(setReceiptSummary).catch(() => {});
+    return unsub;
+  }, []);
 
   useEffect(() => {
     let initialized = false;
@@ -69,6 +93,73 @@ export default function SettingsScreen() {
     }, 4000);
     return () => clearTimeout(timer);
   }, [feedback]);
+
+  async function handleCreateHousehold() {
+    setFeedback(null);
+    setHouseholdBusy(true);
+    try {
+      const created = await createHousehold(householdNameInput);
+      setHouseholdNameInput('');
+      setFeedback({ kind: 'ok', text: `Household created. Invite code: ${created.inviteCode}` });
+    } catch (err) {
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Unable to create household.',
+      });
+    } finally {
+      setHouseholdBusy(false);
+    }
+  }
+
+  async function handleJoinHousehold() {
+    setFeedback(null);
+    setHouseholdBusy(true);
+    try {
+      const joined = await joinHouseholdByCode(inviteCodeInput);
+      setInviteCodeInput('');
+      setFeedback({ kind: 'ok', text: `Joined ${joined.name}.` });
+    } catch (err) {
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Unable to join household.',
+      });
+    } finally {
+      setHouseholdBusy(false);
+    }
+  }
+
+  async function handleLeaveHousehold() {
+    setFeedback(null);
+    setHouseholdBusy(true);
+    try {
+      await leaveHousehold();
+      setFeedback({ kind: 'ok', text: 'Left household. Local data kept safely on device.' });
+    } finally {
+      setHouseholdBusy(false);
+    }
+  }
+
+  async function handleSyncReceipts() {
+    setFeedback(null);
+    setSyncingReceipts(true);
+    try {
+      const res = await syncPendingReceiptMetadata();
+      const summary = await getReceiptSyncSummary();
+      setReceiptSummary(summary);
+      if (res.skipped) {
+        setFeedback({ kind: 'err', text: 'Sign in first to sync receipt metadata to the cloud.' });
+      } else {
+        setFeedback({ kind: 'ok', text: `Synced ${res.pushed} receipt record(s).` });
+      }
+    } catch (err) {
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Receipt sync failed.',
+      });
+    } finally {
+      setSyncingReceipts(false);
+    }
+  }
 
   async function handleThemeSelect(mode: ThemeMode) {
     try {
@@ -384,6 +475,117 @@ export default function SettingsScreen() {
         >
           <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
             {saving ? 'Saving...' : 'Save Settings'}
+          </Text>
+        </Pressable>
+      </View>
+
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Household & Family Sharing</Text>
+      <View
+        style={[
+          styles.card,
+          shadows.card,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        {household ? (
+          <View style={{ gap: 8 }}>
+            <Text style={[styles.label, { color: colors.textSecondary, marginTop: 0 }]}>
+              {household.name} ({household.role})
+            </Text>
+            <Text style={[styles.helperText, { color: colors.text, fontWeight: '700', marginBottom: 0 }]}>
+              Invite Code: {household.inviteCode}
+            </Text>
+            <Text style={[styles.helperText, { color: colors.textMuted, marginBottom: 4 }]}>
+              {household.syncedToCloud
+                ? 'Synced with cloud household group.'
+                : 'Saved locally — sign in to share across phones.'}
+            </Text>
+            <Pressable
+              style={[styles.secondaryBtn, { backgroundColor: colors.surfaceTint }]}
+              disabled={householdBusy}
+              onPress={handleLeaveHousehold}
+            >
+              <Text style={[styles.secondaryBtnText, { color: colors.dangerText }]}>
+                Leave Household
+              </Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View style={{ gap: 10 }}>
+            <Text style={[styles.helperText, { color: colors.textMuted, marginBottom: 0 }]}>
+              Share vehicles, appliances, and maintenance alerts with family using an invite code.
+            </Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  color: colors.text,
+                  backgroundColor: colors.surfaceMuted,
+                  borderColor: colors.borderStrong,
+                },
+              ]}
+              value={householdNameInput}
+              onChangeText={setHouseholdNameInput}
+              placeholder="New household name (e.g. Sundar Home)"
+              placeholderTextColor={colors.textMuted}
+            />
+            <Pressable
+              style={[styles.primaryBtn, { backgroundColor: colors.accent, marginTop: 0 }]}
+              disabled={householdBusy}
+              onPress={handleCreateHousehold}
+            >
+              <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
+                Create Household
+              </Text>
+            </Pressable>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  color: colors.text,
+                  backgroundColor: colors.surfaceMuted,
+                  borderColor: colors.borderStrong,
+                },
+              ]}
+              value={inviteCodeInput}
+              onChangeText={setInviteCodeInput}
+              placeholder="Join with invite code (e.g. SC-7K4M9P)"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="characters"
+            />
+            <Pressable
+              style={[styles.secondaryBtn, { backgroundColor: colors.heroBg }]}
+              disabled={householdBusy}
+              onPress={handleJoinHousehold}
+            >
+              <Text style={[styles.secondaryBtnText, { color: colors.textOnDark }]}>
+                Join Household
+              </Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Receipt Cloud Sync</Text>
+      <View
+        style={[
+          styles.card,
+          shadows.card,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <Text style={[styles.helperText, { color: colors.textMuted }]}>
+          {receiptSummary
+            ? `${receiptSummary.synced} of ${receiptSummary.total} receipt(s) synced (${receiptSummary.pending} local/pending).`
+            : 'Loading receipt sync status...'}
+        </Text>
+        <Pressable
+          style={[styles.secondaryBtn, { backgroundColor: colors.surfaceTint }]}
+          disabled={syncingReceipts}
+          onPress={handleSyncReceipts}
+        >
+          <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+            {syncingReceipts ? 'Syncing Receipts...' : 'Sync Receipt Metadata'}
           </Text>
         </Pressable>
       </View>

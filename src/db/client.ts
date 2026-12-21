@@ -204,5 +204,28 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
       PRAGMA user_version = 2;
       COMMIT;
     `);
+    currentVersion = 2;
+  }
+
+  if (currentVersion < 3) {
+    const nowIso = new Date().toISOString();
+    await db.execAsync(`
+      BEGIN TRANSACTION;
+
+      ALTER TABLE expenses ADD COLUMN fuel_liters_ml INTEGER;
+      ALTER TABLE expenses ADD COLUMN household_id TEXT;
+      ALTER TABLE assets ADD COLUMN household_id TEXT;
+      ALTER TABLE expense_attachments ADD COLUMN remote_url TEXT;
+      ALTER TABLE expense_attachments ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'local';
+      ALTER TABLE expense_attachments ADD COLUMN updated_at TEXT;
+
+      UPDATE expense_attachments SET updated_at = COALESCE(created_at, '${nowIso}') WHERE updated_at IS NULL;
+
+      CREATE INDEX IF NOT EXISTS idx_expenses_fuel ON expenses(asset_id, expense_type, expense_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_assets_household ON assets(household_id);
+
+      PRAGMA user_version = 3;
+      COMMIT;
+    `);
   }
 }

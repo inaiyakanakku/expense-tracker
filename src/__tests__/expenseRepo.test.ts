@@ -78,6 +78,8 @@ function createInMemorySqliteAdapter() {
       expense_type TEXT NOT NULL DEFAULT 'general',
       payment_method TEXT,
       odometer_km INTEGER,
+      fuel_liters_ml INTEGER,
+      household_id TEXT,
       merchant_name TEXT,
       notes TEXT,
       created_at TEXT NOT NULL,

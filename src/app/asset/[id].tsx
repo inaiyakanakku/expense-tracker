@@ -24,10 +24,15 @@ import {
   snoozeScheduleByDays,
 } from '../../db/repositories/assetRepo';
 import { exportAssetServiceReportPdf } from '../../services/exportService';
+import { getFuelExpensesForAsset } from '../../db/repositories/expenseRepo';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
 import { getDueStatus, getLocalDateStr } from '../../utils/dates';
+import {
+  FuelEfficiencySummary,
+  computeFuelEfficiency,
+} from '../../utils/fuelMetrics';
 import { formatInr } from '../../utils/money';
 
 export default function AssetDetailScreen() {
@@ -40,14 +45,26 @@ export default function AssetDetailScreen() {
   const [asset, setAsset] = useState<AssetDetailRow | null>(null);
   const [schedules, setSchedules] = useState<AssetScheduleRow[]>([]);
   const [history, setHistory] = useState<AssetTimelineExpenseRow[]>([]);
+  const [fuelSummary, setFuelSummary] = useState<FuelEfficiencySummary | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
 
   const loadDetail = useCallback(async () => {
     if (!id) return;
-    const bundle = await getAssetDetailBundle(id);
+    const [bundle, fuelRows] = await Promise.all([
+      getAssetDetailBundle(id),
+      getFuelExpensesForAsset(id),
+    ]);
     setAsset(bundle.asset);
     setSchedules(bundle.schedules);
     setHistory(bundle.history);
+    if (
+      bundle.asset &&
+      (bundle.asset.asset_type === 'vehicle_2w' || bundle.asset.asset_type === 'vehicle_4w')
+    ) {
+      setFuelSummary(computeFuelEfficiency(fuelRows));
+    } else {
+      setFuelSummary(null);
+    }
   }, [id]);
 
   useFocusEffect(
@@ -239,6 +256,43 @@ export default function AssetDetailScreen() {
             </Text>
           </Pressable>
         </View>
+
+        {fuelSummary && fuelSummary.fillCount > 0 ? (
+          <View style={styles.fuelCard}>
+            <View style={styles.fuelHeaderRow}>
+              <Ionicons name="speedometer-outline" size={18} color={colors.accentStrong} />
+              <Text style={styles.fuelTitle}>Fuel Efficiency</Text>
+              <Text style={styles.fuelMeta}>{fuelSummary.fillCount} fill-ups</Text>
+            </View>
+            <View style={styles.fuelMetricsRow}>
+              <View style={styles.fuelStat}>
+                <Text style={styles.fuelStatLabel}>Avg Mileage</Text>
+                <Text style={styles.fuelStatVal}>
+                  {fuelSummary.averageKmPerL != null ? `${fuelSummary.averageKmPerL} km/L` : '—'}
+                </Text>
+              </View>
+              <View style={styles.fuelStat}>
+                <Text style={styles.fuelStatLabel}>Best</Text>
+                <Text style={styles.fuelStatVal}>
+                  {fuelSummary.bestKmPerL != null ? `${fuelSummary.bestKmPerL} km/L` : '—'}
+                </Text>
+              </View>
+              <View style={styles.fuelStat}>
+                <Text style={styles.fuelStatLabel}>Cost / km</Text>
+                <Text style={styles.fuelStatVal}>
+                  {fuelSummary.avgCostPerKmMinor != null
+                    ? formatInr(fuelSummary.avgCostPerKmMinor)
+                    : '—'}
+                </Text>
+              </View>
+            </View>
+            <Text style={styles.fuelHint}>
+              {fuelSummary.validIntervalCount > 0
+                ? `${fuelSummary.totalDistanceKm.toLocaleString()} km tracked · ${fuelSummary.totalLiters} L total`
+                : 'Log odometer + liters on 2 consecutive fuel fills to see km/L trends.'}
+            </Text>
+          </View>
+        ) : null}
 
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Maintenance & Renewal Schedules</Text>
@@ -588,4 +642,56 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   primaryFabText: { color: colors.textOnDark, fontSize: 14, fontWeight: '700' },
+  fuelCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  fuelHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  fuelTitle: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  fuelMeta: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textMuted,
+  },
+  fuelMetricsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  fuelStat: {
+    flex: 1,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radii.md,
+    padding: 10,
+  },
+  fuelStatLabel: {
+    fontSize: 11,
+    color: colors.textMuted,
+    fontWeight: '600',
+  },
+  fuelStatVal: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: colors.text,
+    marginTop: 2,
+    fontVariant: [...tabularNums],
+  },
+  fuelHint: {
+    fontSize: 11,
+    color: colors.textMuted,
+    marginTop: 8,
+  },
 });

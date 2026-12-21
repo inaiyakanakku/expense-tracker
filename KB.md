@@ -30,13 +30,13 @@
 
 ---
 
-## 3. Database Schema Contracts (`PRAGMA user_version = 2`)
+## 3. Database Schema Contracts (`PRAGMA user_version = 3`)
 Defined in `src/db/client.ts`:
 - `categories`: `id` (TEXT PK), `name` (TEXT), `icon` (TEXT), `is_system` (INTEGER 0/1), `updated_at` (TEXT).
-- `assets`: `id` (TEXT PK), `name` (TEXT), `asset_type` (TEXT: `vehicle_2w` | `vehicle_4w` | `split_ac` | `ro_purifier` | `washing_machine` | `inverter_battery` | `refrigerator` | `custom_asset`), `brand`, `model`, `identifier_code`, `purchase_date`, `purchase_price_minor` (INTEGER), `warranty_expires_on`, `current_odometer_km` (INTEGER), `service_vendor_name`, `service_vendor_phone`, `is_archived` (INTEGER), `created_at`, `updated_at` (TEXT).
+- `assets`: `id` (TEXT PK), `name` (TEXT), `asset_type` (TEXT: `vehicle_2w` | `vehicle_4w` | `split_ac` | `ro_purifier` | `washing_machine` | `inverter_battery` | `refrigerator` | `custom_asset`), `brand`, `model`, `identifier_code`, `purchase_date`, `purchase_price_minor` (INTEGER), `warranty_expires_on`, `current_odometer_km` (INTEGER), `service_vendor_name`, `service_vendor_phone`, `household_id` (TEXT, nullable), `is_archived` (INTEGER), `created_at`, `updated_at` (TEXT).
 - `maintenance_schedules`: `id` (TEXT PK), `asset_id` (TEXT FK → `assets.id` ON DELETE CASCADE), `title`, `schedule_kind` (`recurring_time` | `recurring_odometer` | `fixed_date`), `interval_months` (INTEGER), `interval_km` (INTEGER), `fixed_due_date`, `lead_days` (INTEGER), `last_completed_on`, `last_odometer_km` (INTEGER), `next_due_date`, `next_due_km` (INTEGER), `snoozed_until`, `notification_ids_json` (TEXT JSON array), `is_active` (INTEGER), `updated_at` (TEXT).
-- `expenses`: `id` (TEXT PK), `category_id` (TEXT FK → `categories.id` ON DELETE SET NULL), `asset_id` (TEXT FK → `assets.id` ON DELETE SET NULL), `schedule_id` (TEXT FK → `maintenance_schedules.id` ON DELETE SET NULL), `amount_minor` (INTEGER), `expense_date` (`YYYY-MM-DD`), `expense_type` (`general` | `routine_service` | `repair` | `fuel` | `insurance_amc`), `payment_method`, `odometer_km` (INTEGER), `merchant_name`, `notes`, `created_at`, `updated_at` (TEXT).
-- `expense_attachments`: `id` (TEXT PK), `expense_id` (TEXT FK → `expenses.id` ON DELETE CASCADE), `asset_id` (TEXT FK → `assets.id` ON DELETE CASCADE), `local_uri`, `mime_type`, `created_at` (kept local on device; not uploaded to Firebase Storage on Spark).
+- `expenses`: `id` (TEXT PK), `category_id` (TEXT FK → `categories.id` ON DELETE SET NULL), `asset_id` (TEXT FK → `assets.id` ON DELETE SET NULL), `schedule_id` (TEXT FK → `maintenance_schedules.id` ON DELETE SET NULL), `amount_minor` (INTEGER), `expense_date` (`YYYY-MM-DD`), `expense_type` (`general` | `routine_service` | `repair` | `fuel` | `insurance_amc`), `payment_method`, `odometer_km` (INTEGER), `fuel_liters_ml` (INTEGER, nullable), `household_id` (TEXT, nullable), `merchant_name`, `notes`, `created_at`, `updated_at` (TEXT).
+- `expense_attachments`: `id` (TEXT PK), `expense_id` (TEXT FK → `expenses.id` ON DELETE CASCADE), `asset_id` (TEXT FK → `assets.id` ON DELETE CASCADE), `local_uri`, `mime_type`, `remote_url` (TEXT, nullable), `sync_status` (`local` | `pending` | `synced` | `failed`), `created_at`, `updated_at` (TEXT).
 - `sync_outbox`: `id` (TEXT PK `${entity_type}:${entity_id}`), `entity_type`, `entity_id`, `operation` (`upsert` | `delete`), `updated_at`, `attempts` (INTEGER), `last_error`.
 - `sync_meta`: `key` (TEXT PK), `value` (`synced_uid`, `last_pulled_at`, `last_synced_at`, `last_sync_error`, `preferred_currency`, `preferred_theme`, `profile_name`, `profile_mobile`, `profile_email`, `profile_city`, `profile_local_avatar_uri`, `profile_photo_url`, `profile_auth_provider`).
 - **Indexes:** `idx_expenses_date`, `idx_expenses_asset`, `idx_schedules_due`.
@@ -72,6 +72,10 @@ Defined in `src/db/client.ts`:
   - `src/utils/authErrors.ts`: `formatAuthError` (maps Firebase Auth codes to user-facing messages).
   - `src/utils/validation.ts`: Shared form validators (`validateEmail`, `validatePassword`, `validateMobile`, `validateBoundedText`, `validateIsoDateField`, `validateIntegerField`, `validateAmountField`).
   - `src/components/FormErrorBanner.tsx`: Shared inline alert banner rendered across all form screens (works on both Web and Native).
+  - `src/utils/fuelMetrics.ts`: `computeFuelEfficiency`, `parseFuelLitersToMl`, `formatFuelLiters` (integer-mL fuel tracking, km/L trends, and cost/km).
+  - `src/utils/smartParser.ts`: `parseExpenseOrWarrantyText` (offline-first SMS/bill/fuel-slip/warranty text parser).
+  - `src/services/householdService.ts`: `createHousehold`, `joinHouseholdByCode`, `leaveHousehold`, `getHouseholdInfo`, `subscribeHouseholdInfo`, `generateInviteCode`, `isValidInviteCode`.
+  - `src/services/receiptSync.ts`: `getReceiptSyncSummary`, `syncPendingReceiptMetadata` (Spark-compatible Firestore attachment metadata sync under `users/{uid}/attachments/{id}`).
   - `src/utils/scheduleMath.ts`: `computeNextDueDate`, `resolveScheduleTriggerDate`.
 - **Constants & Database:**
   - `src/constants/assetTemplates.ts`: `ASSET_TEMPLATES` (8 presets).
@@ -121,7 +125,9 @@ Defined in `src/db/client.ts`:
   - `addExpenseScreen.test.tsx`: `@testing-library/react-native` UI flow tests for 2-tap minor-unit saving, inline `+ Category` creation, and lower-odometer confirmation alerts.
   - `screens.test.tsx`: `@testing-library/react-native` UI integration tests for `HomeDashboardScreen`, `AssetsHubScreen`, `AssetDetailScreen`, and `InsightsScreen`.
 
+  - `src/__tests__/competitorFeatures.test.ts`: Unit tests for fuel efficiency `km/L` math, offline SMS/bill/warranty parser, and household invite codes.
+
 ---
 
 ## 6. Deferred / Future Roadmap
-- Household sharing (`household_id`), monthly budget cap, cloud receipt photo storage (Firebase Storage on Blaze), and automated merchant/SMS suggestions.
+- Monthly budget caps, live multi-device Firestore snapshot listeners for shared household edits, and binary receipt photo upload when upgrading Firebase from Spark to Blaze Storage.

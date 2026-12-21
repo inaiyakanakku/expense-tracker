@@ -18,6 +18,7 @@ export interface SaveExpenseInput {
   expenseType: ExpenseType;
   paymentMethod?: string | null;
   odometerKm?: number | null;
+  fuelLitersMl?: number | null;
   merchantName?: string | null;
   notes?: string | null;
   allowLowerOdometer?: boolean;
@@ -33,6 +34,7 @@ export interface EditableExpenseRecord {
   expense_type: ExpenseType;
   payment_method: string | null;
   odometer_km: number | null;
+  fuel_liters_ml: number | null;
   merchant_name: string | null;
   notes: string | null;
   attachment_id: string | null;
@@ -217,7 +219,7 @@ export async function getExpenseById(
   const row = await db.getFirstAsync<EditableExpenseRecord>(
     `SELECT e.id, e.category_id, e.asset_id, e.schedule_id, e.amount_minor,
             e.expense_date, e.expense_type, e.payment_method, e.odometer_km,
-            e.merchant_name, e.notes,
+            e.fuel_liters_ml, e.merchant_name, e.notes,
             ea.id AS attachment_id, ea.local_uri AS attachment_uri
      FROM expenses e
      LEFT JOIN expense_attachments ea ON ea.expense_id = e.id
@@ -249,8 +251,8 @@ export async function createExpenseWithAssetSync(
     await db.runAsync(
       `INSERT INTO expenses (
         id, category_id, asset_id, schedule_id, amount_minor, expense_date,
-        expense_type, payment_method, odometer_km, merchant_name, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        expense_type, payment_method, odometer_km, fuel_liters_ml, merchant_name, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         input.id,
         input.categoryId,
@@ -261,6 +263,7 @@ export async function createExpenseWithAssetSync(
         input.expenseType,
         input.paymentMethod ?? null,
         input.odometerKm ?? null,
+        input.fuelLitersMl ?? null,
         input.merchantName ?? null,
         input.notes ?? null,
         nowIso,
@@ -404,6 +407,7 @@ export async function updateExpenseWithScheduleRecalc(
            expense_type = ?,
            payment_method = ?,
            odometer_km = ?,
+           fuel_liters_ml = ?,
            merchant_name = ?,
            notes = ?,
            updated_at = ?
@@ -417,6 +421,7 @@ export async function updateExpenseWithScheduleRecalc(
         input.expenseType,
         input.paymentMethod ?? null,
         input.odometerKm ?? null,
+        input.fuelLitersMl ?? null,
         input.merchantName ?? null,
         input.notes ?? null,
         nowIso,
@@ -507,4 +512,23 @@ export async function deleteExpenseWithScheduleRecalc(
     await syncScheduleNotificationsById(scheduleId);
   }
   scheduleBackgroundSync();
+}
+
+export async function getFuelExpensesForAsset(assetId: string): Promise<
+  {
+    id: string;
+    expense_date: string;
+    amount_minor: number;
+    odometer_km: number | null;
+    fuel_liters_ml: number | null;
+  }[]
+> {
+  const db = await getDb();
+  return db.getAllAsync(
+    `SELECT id, expense_date, amount_minor, odometer_km, fuel_liters_ml
+     FROM expenses
+     WHERE asset_id = ? AND expense_type = 'fuel'
+     ORDER BY expense_date DESC, created_at DESC`,
+    [assetId]
+  );
 }

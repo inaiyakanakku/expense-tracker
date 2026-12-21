@@ -88,6 +88,27 @@ rules_version = '2';
 //     - updatedAt: string (required, ISO 8601 timestamp)
 //     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
 //
+// Collection: /users/{userId}/attachments/{attachmentId}
+// Document ID: attachmentId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == attachmentId, 1-128 chars, immutable)
+//     - expenseId: string | null (optional/nullable, 1-128 chars)
+//     - assetId: string | null (optional/nullable, 1-128 chars)
+//     - mimeType: string (required, 1-100 chars)
+//     - remoteUrl: string | null (optional/nullable, 0-1000 chars)
+//     - createdAt: string (required, ISO 8601 timestamp, immutable)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//
+// Collection: /households/{inviteCode}
+// Document ID: inviteCode (must match data.inviteCode, immutable)
+//   Fields:
+//     - id: string (required, 1-128 chars, immutable)
+//     - name: string (required, 2-60 chars)
+//     - inviteCode: string (required, == inviteCode, 1-32 chars, immutable)
+//     - ownerUid: string (required, 1-128 chars, immutable, == request.auth.uid on create)
+//     - memberUids: list<string> (required, 1-50 items, includes ownerUid)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -317,6 +338,59 @@ service cloud.firestore {
         hasNullableIsoTimestamp(data, 'deletedAt');
     }
 
+    function isValidAttachment(data, attachmentId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'expenseId', 'assetId', 'mimeType', 'remoteUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, ['id', 'mimeType', 'createdAt', 'updatedAt']) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == attachmentId &&
+        hasNullableString(data, 'expenseId', 1, 128) &&
+        hasNullableString(data, 'assetId', 1, 128) &&
+        isBoundedString(data.mimeType, 1, 100) &&
+        hasNullableString(data, 'remoteUrl', 0, 1000) &&
+        isIsoTimestamp(data.createdAt) &&
+        isIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidHousehold(data, inviteCode) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'name', 'inviteCode', 'ownerUid', 'memberUids', 'updatedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'name', 'inviteCode', 'ownerUid', 'memberUids', 'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        isBoundedString(data.name, 2, 60) &&
+        isBoundedString(data.inviteCode, 1, 32) &&
+        data.inviteCode == inviteCode &&
+        isBoundedString(data.ownerUid, 1, 128) &&
+        data.memberUids is list &&
+        data.memberUids.size() >= 1 &&
+        data.memberUids.size() <= 50 &&
+        data.ownerUid in data.memberUids &&
+        isIsoTimestamp(data.updatedAt);
+    }
+
+    function isHouseholdOwnerUpdate() {
+      return request.auth.uid == resource.data.ownerUid &&
+        areImmutableFieldsUnchanged(['id', 'ownerUid', 'inviteCode']);
+    }
+
+    function isValidHouseholdJoin() {
+      let oldMembers = resource.data.memberUids;
+      let newMembers = request.resource.data.memberUids;
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+        newMembers is list &&
+        newMembers.size() <= 50 &&
+        request.auth.uid in newMembers &&
+        newMembers.hasAll(oldMembers) &&
+        (
+          (request.auth.uid in oldMembers && newMembers.size() == oldMembers.size()) ||
+          (!(request.auth.uid in oldMembers) && newMembers.size() == oldMembers.size() + 1)
+        );
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -386,6 +460,32 @@ service cloud.firestore {
           );
         allow delete: if isOwner(userId);
       }
+
+      match /attachments/{attachmentId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidAttachment(request.resource.data, attachmentId);
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          isCreatedAtImmutable() &&
+          isValidAttachment(request.resource.data, attachmentId);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /households/{inviteCode} {
+      // Exact lookup by invite code only (prevents enumerating all households).
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() &&
+        isValidHousehold(request.resource.data, inviteCode) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.auth.uid in request.resource.data.memberUids;
+      allow update: if isAuthenticated() &&
+        isValidHousehold(request.resource.data, inviteCode) &&
+        (isHouseholdOwnerUpdate() || isValidHouseholdJoin());
+      allow delete: if isAuthenticated() &&
+        request.auth.uid == resource.data.ownerUid;
     }
 
     // Default deny everything else

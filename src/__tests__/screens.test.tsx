@@ -52,6 +52,7 @@ jest.mock('../db/repositories/assetRepo', () => ({
 jest.mock('../db/repositories/expenseRepo', () => ({
   listExpenses: jest.fn(),
   getMonthlyCategorySpend: jest.fn(),
+  getFuelExpensesForAsset: jest.fn().mockResolvedValue([]),
 }));
 
 jest.mock('../services/exportService', () => ({

@@ -43,7 +43,9 @@ import {
 } from '../../services/attachments';
 import { ExpenseType } from '../../types/models';
 import { getLocalDateStr } from '../../utils/dates';
+import { parseFuelLitersToMl } from '../../utils/fuelMetrics';
 import { parseRupeesToMinor } from '../../utils/money';
+import { parseExpenseOrWarrantyText } from '../../utils/smartParser';
 import {
   validateAmountField,
   validateBoundedText,
@@ -101,7 +103,11 @@ export default function AddExpenseScreen() {
     params.preselectedScheduleId ?? null
   );
   const [odometerInput, setOdometerInput] = useState('');
+  const [fuelLitersInput, setFuelLitersInput] = useState('');
   const [notes, setNotes] = useState('');
+  const [showSmartFill, setShowSmartFill] = useState(false);
+  const [smartText, setSmartText] = useState('');
+  const [smartFillSummary, setSmartFillSummary] = useState<string | null>(null);
 
   const [existingAttachmentId, setExistingAttachmentId] = useState<string | null>(null);
   const [existingAttachmentUri, setExistingAttachmentUri] = useState<string | null>(null);
@@ -146,6 +152,9 @@ export default function AddExpenseScreen() {
           setExpenseType(existing.expense_type);
           setSelectedScheduleId(existing.schedule_id);
           setOdometerInput(existing.odometer_km != null ? String(existing.odometer_km) : '');
+          setFuelLitersInput(
+            existing.fuel_liters_ml != null ? String(existing.fuel_liters_ml / 1000) : ''
+          );
           setNotes(existing.notes ?? '');
           setExistingAttachmentId(existing.attachment_id);
           setExistingAttachmentUri(existing.attachment_uri);
@@ -266,11 +275,54 @@ export default function AddExpenseScreen() {
     }
   }
 
+  function handleApplySmartParse() {
+    setFormError(null);
+    const parsed = parseExpenseOrWarrantyText(smartText);
+    if (parsed.matchedFields.length === 0) {
+      setFormError('Could not detect any expense fields. Include an amount or date.');
+      return;
+    }
+    if (parsed.amountMinor != null) {
+      setAmountInput((parsed.amountMinor / 100).toString());
+    }
+    if (parsed.expenseDate) {
+      setExpenseDate(parsed.expenseDate);
+    }
+    if (parsed.paymentMethod) {
+      const map: Record<string, string> = {
+        upi: 'UPI',
+        card: 'Card',
+        cash: 'Cash',
+        bank_transfer: 'Bank',
+      };
+      const label = map[parsed.paymentMethod];
+      if (label) setPaymentMethod(label);
+    }
+    if (parsed.expenseType && parsed.expenseType !== 'general') {
+      setExpenseType(parsed.expenseType);
+      const match = ASSET_EXPENSE_TYPES.find((t) => t.key === parsed.expenseType);
+      if (match) setSelectedCategoryId(match.mappedCategoryId);
+    }
+    if (parsed.odometerKm != null) {
+      setOdometerInput(String(parsed.odometerKm));
+    }
+    if (parsed.fuelLitersMl != null) {
+      setFuelLitersInput(String(parsed.fuelLitersMl / 1000));
+    }
+    if (parsed.merchantName && !notes.trim()) {
+      setNotes(parsed.merchantName);
+    }
+    setSmartFillSummary(`Filled: ${parsed.matchedFields.join(', ')} (${parsed.confidence} confidence)`);
+  }
+
   async function persistExpense(parsedOdometer: number | null, allowLowerOdometer: boolean) {
     const amountMinor = parseRupeesToMinor(amountInput);
     if (amountMinor == null || amountMinor <= 0) {
       throw new Error('Invalid expense amount.');
     }
+
+    const parsedFuelLitersMl =
+      selectedAssetId && expenseType === 'fuel' ? parseFuelLitersToMl(fuelLitersInput) : null;
 
     const expenseId = editingExpenseId ?? Crypto.randomUUID();
     const payload = {
@@ -283,6 +335,7 @@ export default function AddExpenseScreen() {
       expenseType: selectedAssetId ? expenseType : ('general' as ExpenseType),
       paymentMethod: paymentMethod.toLowerCase(),
       odometerKm: parsedOdometer,
+      fuelLitersMl: parsedFuelLitersMl,
       notes: notes.trim() || null,
       allowLowerOdometer,
     };
@@ -623,8 +676,53 @@ export default function AddExpenseScreen() {
                 />
               </View>
             )}
+
+            {expenseType === 'fuel' && (
+              <View style={styles.fieldBlock}>
+                <Text style={styles.subLabel}>Fuel Quantity (L) · optional for km/L</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={fuelLitersInput}
+                  onChangeText={setFuelLitersInput}
+                  placeholder="e.g. 12.5"
+                  keyboardType="decimal-pad"
+                />
+              </View>
+            )}
           </View>
         )}
+
+        <View style={styles.smartBox}>
+          <Pressable
+            style={styles.smartToggleRow}
+            onPress={() => setShowSmartFill((prev) => !prev)}
+          >
+            <Ionicons name="sparkles-outline" size={16} color={colors.accentStrong} />
+            <Text style={styles.smartToggleText}>Smart Fill from SMS / Bill Text</Text>
+            <Ionicons
+              name={showSmartFill ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color={colors.textMuted}
+            />
+          </Pressable>
+          {showSmartFill ? (
+            <View style={styles.smartBody}>
+              <TextInput
+                style={styles.smartInput}
+                value={smartText}
+                onChangeText={setSmartText}
+                placeholder="Paste bank/UPI SMS or fuel bill (e.g. Rs. 1500 paid to HPCL on 21/12/2026 via UPI 14.2L 14500km)"
+                multiline
+              />
+              <Pressable style={styles.smartBtn} onPress={handleApplySmartParse}>
+                <Text style={styles.smartBtnText}>Parse & Auto-Fill</Text>
+              </Pressable>
+              {smartFillSummary ? (
+                <Text style={styles.smartSummary}>{smartFillSummary}</Text>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
 
         <View style={styles.footerFields}>
           <TextInput
@@ -887,4 +985,55 @@ const styles = StyleSheet.create({
   },
   saveButtonDisabled: { opacity: 0.6 },
   saveButtonText: { color: colors.textOnDark, fontSize: 16, fontWeight: '700' },
+  smartBox: {
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    marginTop: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  smartToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  smartToggleText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  smartBody: {
+    marginTop: 10,
+    gap: 8,
+  },
+  smartInput: {
+    minHeight: 72,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.sm,
+    padding: 10,
+    fontSize: 13,
+    textAlignVertical: 'top',
+    backgroundColor: colors.surfaceMuted,
+    color: colors.text,
+  },
+  smartBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: radii.sm,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  smartBtnText: {
+    color: colors.textOnDark,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  smartSummary: {
+    fontSize: 12,
+    color: colors.accentStrong,
+    fontWeight: '600',
+  },
 });

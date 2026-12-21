@@ -1,6 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export type SyncEntityType = 'categories' | 'assets' | 'schedules' | 'expenses';
+export type SyncEntityType =
+  | 'categories'
+  | 'assets'
+  | 'schedules'
+  | 'expenses'
+  | 'attachments';
 export type SyncOperation = 'upsert' | 'delete';
 
 /**
