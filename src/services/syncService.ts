@@ -31,6 +31,7 @@ import { getDb } from '../db/client';
 import { SyncEntityType } from '../db/syncOutbox';
 import { ThemeMode, getAppThemeMode, normalizeThemeMode, setAppThemeMode } from '../theme/tokens';
 import { getActiveCurrencyCode, setActiveCurrencyCode } from '../utils/money';
+import { syncPendingReceiptMetadata } from './receiptSync';
 import {
   getFirebaseAuth,
   getFirestoreDb,
@@ -805,6 +806,12 @@ export async function syncNow(_reason = 'manual'): Promise<SyncResult> {
       await bootstrapUserOutboxIfNeeded(db, user.uid);
       const pushed = await pushOutboxChanges(db, user.uid);
       const pulled = await pullRemoteChanges(db, user.uid);
+
+      try {
+        await syncPendingReceiptMetadata();
+      } catch {
+        // Non-fatal: attachment metadata errors must never block core ledger sync.
+      }
 
       await setMeta(db, 'last_synced_at', new Date().toISOString());
       await setMeta(db, 'last_sync_error', null);

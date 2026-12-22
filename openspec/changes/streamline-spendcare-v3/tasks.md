@@ -1,8 +1,8 @@
 # Tasks: Streamline SpendCare v3
 
 ## 1. Sync & Cloud Polish
-- [ ] 1.1 Invoke `syncPendingReceiptMetadata()` inside `syncNow()` (`src/services/syncService.ts`) guarded by `try/catch` so receipt metadata auto-syncs when online and signed in.
-- [ ] 1.2 Add a unit test verifying `syncNow()` invokes receipt metadata sync without blocking core ledger sync on errors.
+- [x] 1.1 Invoke `syncPendingReceiptMetadata()` inside `syncNow()` (`src/services/syncService.ts`) guarded by `try/catch` so receipt metadata auto-syncs when online and signed in.
+- [x] 1.2 Add a unit test verifying `syncNow()` invokes receipt metadata sync without blocking core ledger sync on errors.
 
 ## 2. Smart Fill & Theme Consistency
 - [ ] 2.1 Add a collapsible Warranty / Invoice Smart Fill box to `src/app/asset/new.tsx` and `src/app/asset/edit.tsx` powered by `parseExpenseOrWarrantyText()`.

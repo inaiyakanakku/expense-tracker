@@ -11,6 +11,7 @@ import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { getDb } from '../db/client';
 import { createExpenseWithAssetSync } from '../db/repositories/expenseRepo';
 import { getFirebaseAuth, isFirebaseConfigured } from '../services/firebaseClient';
+import { syncPendingReceiptMetadata } from '../services/receiptSync';
 import {
   signInWithGoogle,
   signUpWithProfile,
@@ -21,6 +22,10 @@ import { setActiveCurrencyCode } from '../utils/money';
 
 jest.mock('../db/client', () => ({
   getDb: jest.fn(),
+}));
+
+jest.mock('../services/receiptSync', () => ({
+  syncPendingReceiptMetadata: jest.fn().mockResolvedValue({ pushed: 0, skipped: false }),
 }));
 
 jest.mock('../services/attachments', () => ({
@@ -385,5 +390,23 @@ describe('syncService offline-first to online sync', () => {
       }),
       { merge: true }
     );
+  });
+
+  it('auto-syncs receipt metadata during syncNow without failing ledger sync on error', async () => {
+    const adapter = createSyncDbAdapter();
+    (getDb as jest.Mock).mockResolvedValue(adapter);
+    (isFirebaseConfigured as jest.Mock).mockReturnValue(true);
+    (getFirebaseAuth as jest.Mock).mockReturnValue({
+      currentUser: { uid: 'user-1', email: 'u@example.com' },
+    });
+    (NetInfo.fetch as jest.Mock).mockResolvedValue({ isConnected: true, isInternetReachable: true });
+    (getDoc as jest.Mock).mockResolvedValue({ exists: () => false, data: () => ({}) });
+    (getDocs as jest.Mock).mockResolvedValue({ docs: [] });
+
+    (syncPendingReceiptMetadata as jest.Mock).mockRejectedValueOnce(new Error('network blip'));
+
+    const res = await syncNow('manual');
+    expect(res.status).toBe('synced');
+    expect(syncPendingReceiptMetadata).toHaveBeenCalled();
   });
 });
