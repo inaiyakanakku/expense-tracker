@@ -419,10 +419,26 @@ export default function PlanScreen() {
       >
         {(
           [
-            { key: 'fixed', label: 'Fixed & EMIs' },
-            { key: 'income', label: 'Income' },
-            { key: 'friends', label: 'Friends & Dues' },
-          ] as { key: PlanSection; label: string }[]
+            {
+              key: 'fixed',
+              label: `Fixed & EMIs${bills.length > 0 ? ` (${bills.length})` : ''}`,
+              icon: 'calendar-outline' as const,
+            },
+            {
+              key: 'income',
+              label: `Income${incomeEntries.length > 0 ? ` (${incomeEntries.length})` : ''}`,
+              icon: 'trending-up-outline' as const,
+            },
+            {
+              key: 'friends',
+              label: `Friends & Dues${receivables.length > 0 ? ` (${receivables.length})` : ''}`,
+              icon: 'people-outline' as const,
+            },
+          ] as {
+            key: PlanSection;
+            label: string;
+            icon: React.ComponentProps<typeof Ionicons>['name'];
+          }[]
         ).map((item) => {
           const active = section === item.key;
           return (
@@ -430,11 +446,20 @@ export default function PlanScreen() {
               key={item.key}
               style={[
                 styles.segmentBtn,
-                active && { backgroundColor: colors.surface },
+                active && [
+                  styles.segmentBtnActive,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ],
               ]}
               onPress={() => setSection(item.key)}
             >
+              <Ionicons
+                name={item.icon}
+                size={15}
+                color={active ? colors.accentStrong : colors.textMuted}
+              />
               <Text
+                numberOfLines={1}
                 style={[
                   styles.segmentText,
                   { color: active ? colors.text : colors.textMuted },
@@ -921,13 +946,60 @@ export default function PlanScreen() {
           {receivables.length === 0 ? (
             <View
               style={[
-                styles.card,
+                styles.emptyStateCard,
                 { backgroundColor: colors.surface, borderColor: colors.border },
               ]}
             >
-              <Text style={[styles.muted, { color: colors.textMuted }]}>
-                Track money lent to friends (partial repayments like ₹2,000 then ₹6,000) or items bought on your card on EMI. Every collected payment automatically counts as Income.
+              <View style={[styles.emptyIconBadge, { backgroundColor: colors.accentSoft }]}>
+                <Ionicons name="people-outline" size={28} color={colors.accentStrong} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>
+                No pending dues from friends
               </Text>
+              <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+                Track money lent with partial repayments or items bought on your credit card on EMI. Every collected payment automatically counts as Income.
+              </Text>
+              <View style={styles.emptyBtnRow}>
+                <Pressable
+                  style={[styles.emptyPrimaryBtn, { backgroundColor: colors.accent }]}
+                  onPress={() => {
+                    setRecKind('loan');
+                    setShowRecForm(true);
+                  }}
+                >
+                  <Ionicons name="cash-outline" size={16} color={colors.textOnDark} />
+                  <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
+                    Add Loan (Partial Pay)
+                  </Text>
+                </Pressable>
+                <Pressable
+                  style={[
+                    styles.emptySecondaryBtn,
+                    { backgroundColor: colors.surfaceMuted, borderColor: colors.borderStrong },
+                  ]}
+                  onPress={() => {
+                    setRecKind('card_emi');
+                    setShowRecForm(true);
+                  }}
+                >
+                  <Ionicons name="card-outline" size={16} color={colors.text} />
+                  <Text style={[styles.secondaryBtnLabel, { color: colors.text }]}>
+                    Add Friend Card EMI
+                  </Text>
+                </Pressable>
+              </View>
+              <View style={styles.exampleRow}>
+                <View style={[styles.exampleChip, { backgroundColor: colors.surfaceMuted }]}>
+                  <Text style={[styles.exampleText, { color: colors.textMuted }]}>
+                    Loan: ₹10k → ₹2k + ₹6k + ₹2k
+                  </Text>
+                </View>
+                <View style={[styles.exampleChip, { backgroundColor: colors.surfaceMuted }]}>
+                  <Text style={[styles.exampleText, { color: colors.textMuted }]}>
+                    Card EMI: ₹3,000 × 12 mo
+                  </Text>
+                </View>
+              </View>
             </View>
           ) : (
             receivables.map((rec) => {
@@ -949,6 +1021,16 @@ export default function PlanScreen() {
                   ]}
                 >
                   <View style={styles.rowBetween}>
+                    <View
+                      style={[
+                        styles.friendAvatar,
+                        { backgroundColor: colors.accentSoft },
+                      ]}
+                    >
+                      <Text style={[styles.friendAvatarText, { color: colors.accentStrong }]}>
+                        {rec.person_name.trim().charAt(0).toUpperCase() || '?'}
+                      </Text>
+                    </View>
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.itemTitle, { color: colors.text }]}>
                         {rec.person_name} · {rec.title}
@@ -1094,7 +1176,13 @@ export default function PlanScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { padding: spacing.lg, paddingBottom: 40 },
+  content: {
+    padding: spacing.lg,
+    paddingBottom: 40,
+    width: '100%',
+    maxWidth: 760,
+    alignSelf: 'center',
+  },
   heroCard: {
     backgroundColor: '#0F172A',
     borderRadius: radii.xl,
@@ -1167,13 +1255,108 @@ const styles = StyleSheet.create({
   },
   segmentBtn: {
     flex: 1,
-    paddingVertical: 8,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
     borderRadius: radii.sm,
+    borderWidth: 1,
+    borderColor: 'transparent',
     alignItems: 'center',
+  },
+  segmentBtnActive: {
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 2,
   },
   segmentText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  emptyStateCard: {
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    paddingVertical: 28,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    gap: 10,
+  },
+  emptyIconBadge: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  emptySub: {
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+    maxWidth: 460,
+  },
+  emptyBtnRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 6,
+  },
+  emptyPrimaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: radii.md,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+  },
+  emptySecondaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+  },
+  secondaryBtnLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  exampleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  exampleChip: {
+    borderRadius: radii.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  exampleText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  friendAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  friendAvatarText: {
+    fontSize: 15,
+    fontWeight: '800',
   },
   sectionWrap: { gap: 10 },
   rowBetween: {
