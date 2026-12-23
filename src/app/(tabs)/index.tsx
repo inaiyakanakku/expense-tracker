@@ -16,6 +16,7 @@ import { getDueSoonSchedules, getMonthlySpendSummary } from '../../db/repositori
 import { ExpenseListItem, listExpenses } from '../../db/repositories/expenseRepo';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
+import { evaluateBudgetStatus, getMonthlyBudgetMinor } from '../../services/budgetService';
 import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
 import {
   getDueStatus,
@@ -59,12 +60,13 @@ export default function HomeDashboardScreen() {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [monthlyBudgetMinor, setMonthlyBudgetMinor] = useState<number | null>(null);
 
   const loadDashboard = useCallback(async () => {
     const todayStr = getLocalDateStr();
     const dueCutoffDate = getLocalDatePlusDays(21);
 
-    const [spendRes, dueRes, recentRows] = await Promise.all([
+    const [spendRes, dueRes, recentRows, budgetMinor] = await Promise.all([
       getMonthlySpendSummary(yearMonth),
       getDueSoonSchedules(dueCutoffDate, 500, todayStr),
       listExpenses({
@@ -73,12 +75,14 @@ export default function HomeDashboardScreen() {
         limit: PAGE_SIZE,
         offset: 0,
       }),
+      getMonthlyBudgetMinor().catch(() => null),
     ]);
 
     if (spendRes) setSummary(spendRes);
     setDueSoon(dueRes);
     setExpenses(recentRows);
     setHasMore(recentRows.length === PAGE_SIZE);
+    setMonthlyBudgetMinor(budgetMinor);
   }, [filterMode, searchQuery, yearMonth]);
 
   useFocusEffect(
@@ -126,6 +130,7 @@ export default function HomeDashboardScreen() {
       ? Math.min(100, Math.round((summary.asset_minor / summary.total_minor) * 100))
       : 0;
   const isCurrentMonth = yearMonth === getLocalYearMonth();
+  const budgetStatus = evaluateBudgetStatus(summary.total_minor, monthlyBudgetMinor);
 
   return (
     <View style={[styles.container, { backgroundColor: themeColors.bg }]}>
@@ -208,6 +213,46 @@ export default function HomeDashboardScreen() {
                 General: {formatInr(summary.general_minor)} · Vehicles & Appliances:{' '}
                 {formatInr(summary.asset_minor)}
               </Text>
+
+              {budgetStatus ? (
+                <View style={styles.budgetWrap}>
+                  <View style={styles.budgetHeaderRow}>
+                    <Text style={styles.budgetLabel}>
+                      Budget: {formatInr(budgetStatus.budgetMinor)} ({budgetStatus.percentUsed}%)
+                    </Text>
+                    <Text
+                      style={[
+                        styles.budgetStateText,
+                        budgetStatus.state === 'over'
+                          ? styles.budgetOver
+                          : budgetStatus.state === 'warning'
+                          ? styles.budgetWarn
+                          : styles.budgetOk,
+                      ]}
+                    >
+                      {budgetStatus.state === 'over'
+                        ? `Over by ${formatInr(Math.abs(budgetStatus.remainingMinor))}`
+                        : `${formatInr(budgetStatus.remainingMinor)} left`}
+                    </Text>
+                  </View>
+                  <View style={styles.budgetTrack}>
+                    <View
+                      style={[
+                        styles.budgetFill,
+                        {
+                          width: `${Math.min(100, budgetStatus.percentUsed)}%`,
+                          backgroundColor:
+                            budgetStatus.state === 'over'
+                              ? '#EF4444'
+                              : budgetStatus.state === 'warning'
+                              ? '#F59E0B'
+                              : '#14B8A6',
+                        },
+                      ]}
+                    />
+                  </View>
+                </View>
+              ) : null}
             </View>
 
             <View style={styles.sectionHeaderRow}>
@@ -471,6 +516,40 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
   },
   subBreakdown: { color: colors.textOnDarkMuted, fontSize: 12 },
+  budgetWrap: {
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.12)',
+  },
+  budgetHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  budgetLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.textOnDarkMuted,
+  },
+  budgetStateText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  budgetOk: { color: '#5EEAD4' },
+  budgetWarn: { color: '#FCD34D' },
+  budgetOver: { color: '#FCA5A5' },
+  budgetTrack: {
+    height: 6,
+    borderRadius: 99,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    overflow: 'hidden',
+  },
+  budgetFill: {
+    height: '100%',
+    borderRadius: 99,
+  },
   sectionHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

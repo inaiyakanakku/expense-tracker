@@ -692,33 +692,55 @@ export default function AddExpenseScreen() {
           </View>
         )}
 
-        <View style={styles.smartBox}>
+        <View
+          style={[
+            styles.smartBox,
+            { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+          ]}
+        >
           <Pressable
             style={styles.smartToggleRow}
             onPress={() => setShowSmartFill((prev) => !prev)}
           >
-            <Ionicons name="sparkles-outline" size={16} color={colors.accentStrong} />
-            <Text style={styles.smartToggleText}>Smart Fill from SMS / Bill Text</Text>
+            <Ionicons name="sparkles-outline" size={16} color={themeColors.accentStrong} />
+            <Text style={[styles.smartToggleText, { color: themeColors.text }]}>
+              Smart Fill from SMS / Bill Text
+            </Text>
             <Ionicons
               name={showSmartFill ? 'chevron-up' : 'chevron-down'}
               size={16}
-              color={colors.textMuted}
+              color={themeColors.textMuted}
             />
           </Pressable>
           {showSmartFill ? (
             <View style={styles.smartBody}>
               <TextInput
-                style={styles.smartInput}
+                style={[
+                  styles.smartInput,
+                  {
+                    backgroundColor: themeColors.surfaceMuted,
+                    borderColor: themeColors.borderStrong,
+                    color: themeColors.text,
+                  },
+                ]}
                 value={smartText}
                 onChangeText={setSmartText}
                 placeholder="Paste bank/UPI SMS or fuel bill (e.g. Rs. 1500 paid to HPCL on 21/12/2026 via UPI 14.2L 14500km)"
+                placeholderTextColor={themeColors.textMuted}
                 multiline
               />
-              <Pressable style={styles.smartBtn} onPress={handleApplySmartParse}>
-                <Text style={styles.smartBtnText}>Parse & Auto-Fill</Text>
+              <Pressable
+                style={[styles.smartBtn, { backgroundColor: themeColors.accent }]}
+                onPress={handleApplySmartParse}
+              >
+                <Text style={[styles.smartBtnText, { color: themeColors.textOnDark }]}>
+                  Parse & Auto-Fill
+                </Text>
               </Pressable>
               {smartFillSummary ? (
-                <Text style={styles.smartSummary}>{smartFillSummary}</Text>
+                <Text style={[styles.smartSummary, { color: themeColors.accentStrong }]}>
+                  {smartFillSummary}
+                </Text>
               ) : null}
             </View>
           ) : null}

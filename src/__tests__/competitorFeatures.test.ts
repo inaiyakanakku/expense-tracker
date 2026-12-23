@@ -4,6 +4,7 @@ import {
   parseFuelLitersToMl,
 } from '../utils/fuelMetrics';
 import { parseExpenseOrWarrantyText } from '../utils/smartParser';
+import { evaluateBudgetStatus } from '../services/budgetService';
 import {
   generateInviteCode,
   isValidInviteCode,
@@ -85,5 +86,16 @@ describe('household invite codes', () => {
     expect(normalizeInviteCode(' sc-7k4m9p ')).toBe('SC-7K4M9P');
     expect(isValidInviteCode('sc-7k4m9p')).toBe(true);
     expect(isValidInviteCode('BAD-CODE')).toBe(false);
+  });
+});
+
+describe('monthly budget status', () => {
+  it('classifies ok, warning (>=80%), and over (>100%) budgets accurately', () => {
+    expect(evaluateBudgetStatus(50000, null)).toBeNull();
+    expect(evaluateBudgetStatus(50000, 100000)?.state).toBe('ok');
+    expect(evaluateBudgetStatus(85000, 100000)?.state).toBe('warning');
+    const over = evaluateBudgetStatus(120000, 100000);
+    expect(over?.state).toBe('over');
+    expect(over?.remainingMinor).toBe(-20000);
   });
 });

@@ -258,35 +258,46 @@ export default function AssetDetailScreen() {
         </View>
 
         {fuelSummary && fuelSummary.fillCount > 0 ? (
-          <View style={styles.fuelCard}>
+          <View
+            style={[
+              styles.fuelCard,
+              { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+            ]}
+          >
             <View style={styles.fuelHeaderRow}>
-              <Ionicons name="speedometer-outline" size={18} color={colors.accentStrong} />
-              <Text style={styles.fuelTitle}>Fuel Efficiency</Text>
-              <Text style={styles.fuelMeta}>{fuelSummary.fillCount} fill-ups</Text>
+              <Ionicons name="speedometer-outline" size={18} color={themeColors.accentStrong} />
+              <Text style={[styles.fuelTitle, { color: themeColors.text }]}>Fuel Efficiency</Text>
+              <Text style={[styles.fuelMeta, { color: themeColors.textMuted }]}>
+                {fuelSummary.fillCount} fill-ups
+              </Text>
             </View>
             <View style={styles.fuelMetricsRow}>
-              <View style={styles.fuelStat}>
-                <Text style={styles.fuelStatLabel}>Avg Mileage</Text>
-                <Text style={styles.fuelStatVal}>
+              <View style={[styles.fuelStat, { backgroundColor: themeColors.surfaceMuted }]}>
+                <Text style={[styles.fuelStatLabel, { color: themeColors.textMuted }]}>
+                  Avg Mileage
+                </Text>
+                <Text style={[styles.fuelStatVal, { color: themeColors.text }]}>
                   {fuelSummary.averageKmPerL != null ? `${fuelSummary.averageKmPerL} km/L` : '—'}
                 </Text>
               </View>
-              <View style={styles.fuelStat}>
-                <Text style={styles.fuelStatLabel}>Best</Text>
-                <Text style={styles.fuelStatVal}>
+              <View style={[styles.fuelStat, { backgroundColor: themeColors.surfaceMuted }]}>
+                <Text style={[styles.fuelStatLabel, { color: themeColors.textMuted }]}>Best</Text>
+                <Text style={[styles.fuelStatVal, { color: themeColors.text }]}>
                   {fuelSummary.bestKmPerL != null ? `${fuelSummary.bestKmPerL} km/L` : '—'}
                 </Text>
               </View>
-              <View style={styles.fuelStat}>
-                <Text style={styles.fuelStatLabel}>Cost / km</Text>
-                <Text style={styles.fuelStatVal}>
+              <View style={[styles.fuelStat, { backgroundColor: themeColors.surfaceMuted }]}>
+                <Text style={[styles.fuelStatLabel, { color: themeColors.textMuted }]}>
+                  Cost / km
+                </Text>
+                <Text style={[styles.fuelStatVal, { color: themeColors.text }]}>
                   {fuelSummary.avgCostPerKmMinor != null
                     ? formatInr(fuelSummary.avgCostPerKmMinor)
                     : '—'}
                 </Text>
               </View>
             </View>
-            <Text style={styles.fuelHint}>
+            <Text style={[styles.fuelHint, { color: themeColors.textMuted }]}>
               {fuelSummary.validIntervalCount > 0
                 ? `${fuelSummary.totalDistanceKm.toLocaleString()} km tracked · ${fuelSummary.totalLiters} L total`
                 : 'Log odometer + liters on 2 consecutive fuel fills to see km/L trends.'}

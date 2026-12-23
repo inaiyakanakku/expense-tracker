@@ -55,6 +55,11 @@ jest.mock('../db/repositories/expenseRepo', () => ({
   getFuelExpensesForAsset: jest.fn().mockResolvedValue([]),
 }));
 
+jest.mock('../services/budgetService', () => ({
+  getMonthlyBudgetMinor: jest.fn().mockResolvedValue(null),
+  evaluateBudgetStatus: jest.fn().mockReturnValue(null),
+}));
+
 jest.mock('../services/exportService', () => ({
   exportFullBackupJson: jest.fn(),
   exportExpensesCsv: jest.fn(),

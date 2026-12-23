@@ -18,6 +18,10 @@ import { CurrencyCode, SUPPORTED_CURRENCIES } from '../constants/currencies';
 import { useAppTheme } from '../hooks/useAppTheme';
 import { deleteLocalAvatarFile, saveCompressedAvatar } from '../services/attachments';
 import {
+  getMonthlyBudgetMinor,
+  setMonthlyBudgetMinor,
+} from '../services/budgetService';
+import {
   HouseholdInfo,
   createHousehold,
   joinHouseholdByCode,
@@ -36,7 +40,7 @@ import {
   updateUserProfile,
 } from '../services/syncService';
 import { ThemeMode, radii, shadows, spacing } from '../theme/tokens';
-import { validateBoundedText, validateMobile } from '../utils/validation';
+import { validateAmountField, validateBoundedText, validateMobile } from '../utils/validation';
 
 const THEME_MODES: { key: ThemeMode; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
   { key: 'system', label: 'System', icon: 'phone-portrait-outline' },
@@ -64,10 +68,17 @@ export default function SettingsScreen() {
   const [householdBusy, setHouseholdBusy] = useState(false);
   const [receiptSummary, setReceiptSummary] = useState<ReceiptSyncSummary | null>(null);
   const [syncingReceipts, setSyncingReceipts] = useState(false);
+  const [budgetInput, setBudgetInput] = useState('');
+  const [savingBudget, setSavingBudget] = useState(false);
 
   useEffect(() => {
     const unsub = subscribeHouseholdInfo(setHousehold);
     getReceiptSyncSummary().then(setReceiptSummary).catch(() => {});
+    getMonthlyBudgetMinor()
+      .then((minor) => {
+        if (minor != null) setBudgetInput((minor / 100).toString());
+      })
+      .catch(() => {});
     return unsub;
   }, []);
 
@@ -93,6 +104,33 @@ export default function SettingsScreen() {
     }, 4000);
     return () => clearTimeout(timer);
   }, [feedback]);
+
+  async function handleSaveBudget() {
+    setFeedback(null);
+    const trimmed = budgetInput.trim();
+    if (!trimmed) {
+      setSavingBudget(true);
+      try {
+        await setMonthlyBudgetMinor(null);
+        setFeedback({ kind: 'ok', text: 'Monthly budget cleared.' });
+      } finally {
+        setSavingBudget(false);
+      }
+      return;
+    }
+    const { minor, error } = validateAmountField(trimmed, { required: true });
+    if (error || minor == null) {
+      setFeedback({ kind: 'err', text: error ?? 'Enter a valid budget amount.' });
+      return;
+    }
+    setSavingBudget(true);
+    try {
+      await setMonthlyBudgetMinor(minor);
+      setFeedback({ kind: 'ok', text: 'Monthly budget cap saved.' });
+    } finally {
+      setSavingBudget(false);
+    }
+  }
 
   async function handleCreateHousehold() {
     setFeedback(null);
@@ -475,6 +513,43 @@ export default function SettingsScreen() {
         >
           <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
             {saving ? 'Saving...' : 'Save Settings'}
+          </Text>
+        </Pressable>
+      </View>
+
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Monthly Budget Cap</Text>
+      <View
+        style={[
+          styles.card,
+          shadows.card,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <Text style={[styles.helperText, { color: colors.textMuted }]}>
+          Shows a progress bar and warning alert at 80% / 100% on the Ledger dashboard. Leave blank to disable.
+        </Text>
+        <TextInput
+          style={[
+            styles.input,
+            {
+              color: colors.text,
+              backgroundColor: colors.surfaceMuted,
+              borderColor: colors.borderStrong,
+            },
+          ]}
+          value={budgetInput}
+          onChangeText={setBudgetInput}
+          placeholder="e.g. 40000"
+          placeholderTextColor={colors.textMuted}
+          keyboardType="decimal-pad"
+        />
+        <Pressable
+          style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+          disabled={savingBudget}
+          onPress={handleSaveBudget}
+        >
+          <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
+            {savingBudget ? 'Saving...' : 'Save Budget Cap'}
           </Text>
         </Pressable>
       </View>

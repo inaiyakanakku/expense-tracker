@@ -227,5 +227,28 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
       PRAGMA user_version = 3;
       COMMIT;
     `);
+    currentVersion = 3;
+  }
+
+  if (currentVersion < 4) {
+    await db.execAsync(`
+      BEGIN TRANSACTION;
+
+      CREATE TABLE IF NOT EXISTS recurring_bills (
+        id TEXT PRIMARY KEY NOT NULL,
+        title TEXT NOT NULL,
+        amount_minor INTEGER NOT NULL,
+        interval_months INTEGER NOT NULL DEFAULT 1,
+        next_due_date TEXT NOT NULL,
+        category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_recurring_due ON recurring_bills(is_active, next_due_date);
+
+      PRAGMA user_version = 4;
+      COMMIT;
+    `);
   }
 }

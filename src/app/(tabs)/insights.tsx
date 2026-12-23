@@ -15,6 +15,13 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { CurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/currencies';
 import { getAssetsWithOwnershipStats, getDueSoonSchedules } from '../../db/repositories/assetRepo';
 import { CategorySpendRow, getMonthlyCategorySpend } from '../../db/repositories/expenseRepo';
+import {
+  RecurringBillRow,
+  createRecurringBill,
+  deleteRecurringBill,
+  listRecurringBills,
+  markRecurringBillPaid,
+} from '../../db/repositories/recurringRepo';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import {
@@ -22,6 +29,10 @@ import {
   exportFullBackupJson,
   pickAndRestoreBackupJson,
 } from '../../services/exportService';
+import {
+  HouseholdInfo,
+  subscribeHouseholdInfo,
+} from '../../services/householdService';
 import {
   SyncStatus,
   signInWithGoogle,
@@ -39,7 +50,7 @@ import {
   getLocalYearMonth,
   shiftYearMonth,
 } from '../../utils/dates';
-import { formatMoney } from '../../utils/money';
+import { formatMoney, parseAmountToMinor } from '../../utils/money';
 
 export default function InsightsScreen() {
   const router = useRouter();
@@ -80,6 +91,17 @@ export default function InsightsScreen() {
   const [profileName, setProfileName] = useState('');
   const [profileMobile, setProfileMobile] = useState('');
   const [profileCurrency, setProfileCurrency] = useState<CurrencyCode>(currency.code);
+  const [household, setHousehold] = useState<HouseholdInfo | null>(null);
+  const [recurringBills, setRecurringBills] = useState<RecurringBillRow[]>([]);
+  const [showAddBill, setShowAddBill] = useState(false);
+  const [billTitle, setBillTitle] = useState('');
+  const [billAmount, setBillAmount] = useState('');
+  const [billDueDate, setBillDueDate] = useState(() => getLocalDateStr());
+  const [billInterval, setBillInterval] = useState('1');
+
+  useEffect(() => {
+    return subscribeHouseholdInfo(setHousehold);
+  }, []);
 
   useEffect(() => {
     return subscribeSyncStatus((status) => {
@@ -94,13 +116,15 @@ export default function InsightsScreen() {
     const todayStr = getLocalDateStr();
     const horizonDate = getLocalDatePlusDays(45);
 
-    const [catBreakdown, assetsStats, upcomingRows] = await Promise.all([
+    const [catBreakdown, assetsStats, upcomingRows, billRows] = await Promise.all([
       getMonthlyCategorySpend(yearMonth),
       getAssetsWithOwnershipStats(),
       getDueSoonSchedules(horizonDate, 500, todayStr),
+      listRecurringBills().catch(() => [] as RecurringBillRow[]),
     ]);
 
     setCategoryRows(catBreakdown);
+    setRecurringBills(billRows);
 
     const flagged = assetsStats
       .filter((a) => a.purchase_price_minor > 0 && a.repair_minor > 0)
@@ -129,6 +153,48 @@ export default function InsightsScreen() {
       };
     }, [loadInsights])
   );
+
+  async function handleAddRecurringBill() {
+    const amountMinor = parseAmountToMinor(billAmount);
+    const intervalMonths = Number.parseInt(billInterval.trim() || '1', 10);
+    if (!billTitle.trim() || amountMinor == null || amountMinor <= 0) {
+      Alert.alert('Invalid bill', 'Enter a bill name and positive amount.');
+      return;
+    }
+    try {
+      await createRecurringBill({
+        title: billTitle,
+        amountMinor,
+        intervalMonths: Number.isInteger(intervalMonths) && intervalMonths > 0 ? intervalMonths : 1,
+        nextDueDate: billDueDate.trim(),
+      });
+      setBillTitle('');
+      setBillAmount('');
+      setShowAddBill(false);
+      await loadInsights();
+    } catch (err) {
+      Alert.alert('Failed to add bill', err instanceof Error ? err.message : 'Unable to save bill.');
+    }
+  }
+
+  async function handlePayRecurringBill(bill: RecurringBillRow) {
+    try {
+      const nextDue = await markRecurringBillPaid(bill, getLocalDateStr());
+      await loadInsights();
+      Alert.alert('Bill logged', `${bill.title} recorded as an expense. Next due: ${nextDue}`);
+    } catch (err) {
+      Alert.alert('Update failed', err instanceof Error ? err.message : 'Unable to log bill.');
+    }
+  }
+
+  async function handleDeleteRecurringBill(billId: string) {
+    try {
+      await deleteRecurringBill(billId);
+      await loadInsights();
+    } catch (err) {
+      Alert.alert('Delete failed', err instanceof Error ? err.message : 'Unable to delete bill.');
+    }
+  }
 
   async function onRefresh() {
     setRefreshing(true);
@@ -408,6 +474,83 @@ export default function InsightsScreen() {
         })
       )}
 
+      <View style={styles.sectionHeaderRow}>
+        <Text style={[styles.sectionTitle, { marginTop: 0, marginBottom: 0 }]}>
+          Recurring Bills & Subscriptions
+        </Text>
+        <Pressable onPress={() => setShowAddBill((prev) => !prev)}>
+          <Text style={styles.addLinkText}>{showAddBill ? 'Cancel' : '+ Add Bill'}</Text>
+        </Pressable>
+      </View>
+
+      <View style={styles.card}>
+        {showAddBill ? (
+          <View style={styles.billForm}>
+            <TextInput
+              style={styles.authInput}
+              value={billTitle}
+              onChangeText={setBillTitle}
+              placeholder="Bill name (e.g. Broadband, Rent, EMI)"
+            />
+            <View style={styles.billFormRow}>
+              <TextInput
+                style={[styles.authInput, { flex: 1 }]}
+                value={billAmount}
+                onChangeText={setBillAmount}
+                placeholder="Amount"
+                keyboardType="decimal-pad"
+              />
+              <TextInput
+                style={[styles.authInput, { width: 84 }]}
+                value={billInterval}
+                onChangeText={setBillInterval}
+                placeholder="Months"
+                keyboardType="number-pad"
+              />
+            </View>
+            <TextInput
+              style={styles.authInput}
+              value={billDueDate}
+              onChangeText={setBillDueDate}
+              placeholder="Next due date (YYYY-MM-DD)"
+            />
+            <Pressable style={styles.billAddBtn} onPress={handleAddRecurringBill}>
+              <Text style={styles.billAddBtnText}>Save Recurring Bill</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {recurringBills.length === 0 ? (
+          <Text style={styles.muted}>
+            Track rent, EMIs, broadband, or subscriptions and log them in one tap.
+          </Text>
+        ) : (
+          recurringBills.map((bill) => (
+            <View key={bill.id} style={styles.billRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.queueTitle}>{bill.title}</Text>
+                <Text style={styles.queueDate}>
+                  {formatMoney(bill.amount_minor)} · Every {bill.interval_months} mo · Due {bill.next_due_date}
+                </Text>
+              </View>
+              <Pressable
+                style={styles.billPayBtn}
+                onPress={() => handlePayRecurringBill(bill)}
+              >
+                <Text style={styles.billPayBtnText}>Paid</Text>
+              </Pressable>
+              <Pressable
+                accessibilityLabel={`Delete ${bill.title}`}
+                style={styles.billDelBtn}
+                onPress={() => handleDeleteRecurringBill(bill.id)}
+              >
+                <Ionicons name="trash-outline" size={16} color={colors.dangerText} />
+              </Pressable>
+            </View>
+          ))
+        )}
+      </View>
+
       <Text style={styles.sectionTitle}>Cloud Sync (Firebase)</Text>
       <View style={styles.card}>
         <View style={styles.syncHeaderRow}>
@@ -433,6 +576,24 @@ export default function InsightsScreen() {
               : ''}
           </Text>
         </View>
+
+        <Pressable
+          style={[
+            styles.householdRow,
+            { backgroundColor: themeColors.surfaceMuted, borderColor: themeColors.border },
+          ]}
+          onPress={() => router.push('/settings')}
+        >
+          <Ionicons name="people-outline" size={16} color={themeColors.accentStrong} />
+          <Text style={[styles.householdRowText, { color: themeColors.text }]}>
+            {household
+              ? `Household: ${household.name} · ${household.inviteCode}`
+              : 'Family Sharing: Not set up yet'}
+          </Text>
+          <Text style={[styles.householdRowCta, { color: themeColors.accentStrong }]}>
+            {household ? 'Manage →' : 'Set up →'}
+          </Text>
+        </Pressable>
 
         {!syncStatus.configured ? (
           <Text style={styles.muted}>
@@ -755,6 +916,74 @@ const styles = StyleSheet.create({
   statusOnlineText: { color: colors.accentStrong },
   statusOfflineText: { color: colors.warningText },
   syncMeta: { fontSize: 11, color: colors.textSecondary, flex: 1 },
+  householdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    marginBottom: 10,
+  },
+  householdRowText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  householdRowCta: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  addLinkText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.accentStrong,
+  },
+  billForm: {
+    gap: 8,
+    marginBottom: 12,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  billFormRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  billAddBtn: {
+    backgroundColor: colors.accent,
+    borderRadius: radii.md,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  billAddBtnText: {
+    color: colors.textOnDark,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  billRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.surfaceTint,
+  },
+  billPayBtn: {
+    backgroundColor: colors.accentSoft,
+    borderRadius: radii.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  billPayBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.accentStrong,
+  },
+  billDelBtn: {
+    padding: 6,
+  },
   profileHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
   avatarCircle: {
     width: 38,

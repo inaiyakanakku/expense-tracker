@@ -11,6 +11,7 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FormErrorBanner } from '../../components/FormErrorBanner';
+import { SmartFillCard } from '../../components/SmartFillCard';
 import { getAssetDetailBundle, updateAssetDetails } from '../../db/repositories/assetRepo';
 import { useCurrency } from '../../hooks/useCurrency';
 import {
@@ -152,6 +153,22 @@ export default function EditAssetScreen() {
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <FormErrorBanner message={formError} />
+        <SmartFillCard
+          onParsed={(draft) => {
+            if (draft.amountMinor != null) {
+              setPurchasePriceRupees((draft.amountMinor / 100).toString());
+            }
+            if (draft.expenseDate) {
+              setPurchaseDate(draft.expenseDate);
+            }
+            if (draft.warrantyExpiresOn) {
+              setWarrantyExpiresOn(draft.warrantyExpiresOn);
+            }
+            if (draft.odometerKm != null) {
+              setOdometerKm(String(draft.odometerKm));
+            }
+          }}
+        />
         <Text style={styles.label}>Display Name</Text>
         <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Asset name" />
 

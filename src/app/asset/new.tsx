@@ -11,6 +11,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FormErrorBanner } from '../../components/FormErrorBanner';
+import { SmartFillCard } from '../../components/SmartFillCard';
 import { ASSET_TEMPLATES } from '../../constants/assetTemplates';
 import { createAssetFromTemplate } from '../../db/seed';
 import { useCurrency } from '../../hooks/useCurrency';
@@ -158,6 +159,27 @@ export default function AddAssetScreen() {
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <FormErrorBanner message={formError} />
+        <SmartFillCard
+          onParsed={(draft) => {
+            if (draft.amountMinor != null) {
+              setPurchasePriceRupees((draft.amountMinor / 100).toString());
+            }
+            if (draft.expenseDate) {
+              setPurchaseDate(draft.expenseDate);
+              if (!draft.warrantyExpiresOn) {
+                setWarrantyExpiresOn(
+                  addMonthsClamped(draft.expenseDate, activeTemplate.defaultWarrantyMonths)
+                );
+              }
+            }
+            if (draft.warrantyExpiresOn) {
+              setWarrantyExpiresOn(draft.warrantyExpiresOn);
+            }
+            if (draft.odometerKm != null && activeTemplate.tracksOdometer) {
+              setOdometerKm(String(draft.odometerKm));
+            }
+          }}
+        />
         <Text style={styles.sectionTitle}>1. Choose Preset Type</Text>
         <View style={styles.wrapRow}>
           {ASSET_TEMPLATES.map((tpl) => {
