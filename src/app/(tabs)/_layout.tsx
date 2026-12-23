@@ -27,7 +27,7 @@ function TabIcon({
     >
       <Ionicons
         name={focused ? activeName : inactiveName}
-        size={20}
+        size={21}
         color={focused ? colors.accentStrong : colors.textMuted}
       />
     </View>
@@ -77,9 +77,15 @@ export default function TabsLayout() {
           backgroundColor: colors.surface,
           borderTopColor: colors.border,
           borderTopWidth: 1,
-          height: 62 + insets.bottom,
+          height: 66 + insets.bottom,
           paddingBottom: Math.max(8, insets.bottom),
           paddingTop: 6,
+        },
+        tabBarItemStyle: {
+          paddingVertical: 2,
+        },
+        tabBarIconStyle: {
+          marginBottom: 2,
         },
         tabBarLabelStyle: {
           fontSize: 11,
@@ -172,8 +178,10 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   iconWrap: {
-    paddingHorizontal: 14,
-    paddingVertical: 3,
+    width: 48,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: radii.pill,
   },
   settingsBtn: {

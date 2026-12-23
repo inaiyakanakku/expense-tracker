@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Font from 'expo-font';
 import * as Notifications from 'expo-notifications';
 import { getDb } from '../db/client';
 import { seedDefaultCategories } from '../db/seed';
@@ -65,7 +66,10 @@ export default function RootLayout() {
   const initializeLedger = useCallback(
     async (allowMemoryFallback = false) => {
       try {
-        await getDb({ allowMemoryFallback });
+        await Promise.all([
+          Font.loadAsync(Ionicons.font).catch(() => {}),
+          getDb({ allowMemoryFallback }),
+        ]);
         await seedDefaultCategories();
         await Promise.all([loadSavedCurrencyPreference(), loadSavedThemePreference()]);
         setIsReady(true);

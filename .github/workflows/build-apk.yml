@@ -58,6 +58,12 @@ jobs:
             echo "android.enablePngCrunchInReleaseBuilds=true"
             echo "expo.useLegacyPackaging=true"
           } >> android/gradle.properties
+          mkdir -p android/app/src/main/res/raw
+          cat <<'EOF' > android/app/src/main/res/raw/keep.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources xmlns:tools="http://schemas.android.com/tools"
+              tools:keep="@raw/*,@font/*,@drawable/*" />
+          EOF
           cat <<'EOF' >> android/app/proguard-rules.pro
           -keep class com.google.android.gms.** { *; }
           -keep class com.reactnativegooglesignin.** { *; }
