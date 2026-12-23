@@ -99,6 +99,21 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="plan"
+        options={{
+          title: 'Plan',
+          headerTitle: () => <BrandHeaderTitle title="Plan" />,
+          tabBarLabel: 'Plan',
+          tabBarIcon: ({ focused }) => (
+            <TabIcon
+              focused={focused}
+              activeName="calendar"
+              inactiveName="calendar-outline"
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="assets"
         options={{
           title: 'Assets',

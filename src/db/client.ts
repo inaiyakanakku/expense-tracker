@@ -250,5 +250,62 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
       PRAGMA user_version = 4;
       COMMIT;
     `);
+    currentVersion = 4;
+  }
+
+  if (currentVersion < 5) {
+    await db.execAsync(`
+      BEGIN TRANSACTION;
+
+      ALTER TABLE recurring_bills ADD COLUMN bill_kind TEXT NOT NULL DEFAULT 'fixed';
+      ALTER TABLE recurring_bills ADD COLUMN total_installments INTEGER;
+      ALTER TABLE recurring_bills ADD COLUMN paid_installments INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE recurring_bills ADD COLUMN notes TEXT;
+
+      CREATE TABLE IF NOT EXISTS income_entries (
+        id TEXT PRIMARY KEY NOT NULL,
+        source_name TEXT NOT NULL,
+        source_type TEXT NOT NULL DEFAULT 'salary',
+        amount_minor INTEGER NOT NULL,
+        received_date TEXT NOT NULL,
+        linked_receivable_id TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS receivables (
+        id TEXT PRIMARY KEY NOT NULL,
+        person_name TEXT NOT NULL,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'loan',
+        principal_minor INTEGER NOT NULL,
+        collected_minor INTEGER NOT NULL DEFAULT 0,
+        monthly_emi_minor INTEGER,
+        total_months INTEGER,
+        paid_months INTEGER NOT NULL DEFAULT 0,
+        next_due_date TEXT,
+        is_settled INTEGER NOT NULL DEFAULT 0,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS receivable_payments (
+        id TEXT PRIMARY KEY NOT NULL,
+        receivable_id TEXT NOT NULL REFERENCES receivables(id) ON DELETE CASCADE,
+        amount_minor INTEGER NOT NULL,
+        paid_date TEXT NOT NULL,
+        notes TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_income_date ON income_entries(received_date DESC, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_receivables_open ON receivables(is_settled, next_due_date);
+      CREATE INDEX IF NOT EXISTS idx_receivable_payments_ref ON receivable_payments(receivable_id, paid_date DESC);
+
+      PRAGMA user_version = 5;
+      COMMIT;
+    `);
   }
 }
