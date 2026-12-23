@@ -64,7 +64,9 @@ Defined in `src/db/client.ts`:
 
 ## 5. Repository Structure & Implemented Modules
 - **Types & Utilities:**
-  - `src/theme/tokens.ts`: Centralized design tokens (`lightColors`, `darkColors`, `colors`, `ThemeMode`, `getAppThemeMode`, `setAppThemeMode`, `subscribeAppTheme`, `spacing`, `radii`, `shadows`, `tabularNums`).
+  - `src/theme/presets.ts`: 15 curated themes (3 categories × 5 themes) each with complete `light` and `dark` `SemanticThemeColors` (`background`, `surface`, `card`, `textPrimary`, `textSecondary`, `primary`, `border`, `income`, `expense`), consistent signature `primary` accent across both modes, and reactive preset store.
+  - `src/services/themePreference.ts`: Persists/loads `preferred_theme_preset` in `sync_meta`.
+  - `src/theme/tokens.ts`: Centralized design tokens (`lightColors`, `darkColors`, `colors`, `ThemeMode`, `getElevationStyle` returning shadows in light mode and subtle borders in dark mode, `getAppThemeMode`, `setAppThemeMode`, `subscribeAppTheme`, `spacing`, `radii`, `shadows`, `tabularNums`).
   - `src/constants/uiIcons.ts`: `getAssetTypeIcon`, `getCategoryIcon` (`@expo/vector-icons/Ionicons` mappings).
   - `src/types/models.ts`: `ScheduleKind`, `ExpenseType`, `MaintenanceScheduleRecord`.
   - `src/constants/currencies.ts`: `SUPPORTED_CURRENCIES` (`INR`, `USD`, `EUR`, `GBP`, `AED`, `SGD`), `DEFAULT_CURRENCY`, `getCurrencyConfig`, `normalizeCurrencyCode`.

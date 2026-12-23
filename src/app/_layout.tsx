@@ -14,6 +14,7 @@ import {
   startSyncListeners,
   syncNow,
 } from '../services/syncService';
+import { loadSavedThemePresetPreference } from '../services/themePreference';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -71,7 +72,11 @@ export default function RootLayout() {
           getDb({ allowMemoryFallback }),
         ]);
         await seedDefaultCategories();
-        await Promise.all([loadSavedCurrencyPreference(), loadSavedThemePreference()]);
+        await Promise.all([
+          loadSavedCurrencyPreference(),
+          loadSavedThemePreference(),
+          loadSavedThemePresetPreference().catch(() => {}),
+        ]);
         setIsReady(true);
 
         if (Platform.OS !== 'web') {

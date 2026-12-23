@@ -168,4 +168,24 @@ export const shadows: Record<'card' | 'floating', ViewStyle> = {
   }) as ViewStyle,
 };
 
+/**
+ * Returns soft shadows in Light mode, and subtle border elevation (no shadows) in Dark mode.
+ */
+export function getElevationStyle(
+  isDark: boolean,
+  level: 'card' | 'floating',
+  borderColor?: string
+): ViewStyle {
+  if (isDark) {
+    return {
+      borderWidth: 1,
+      borderColor: borderColor ?? '#243045',
+      shadowOpacity: 0,
+      shadowRadius: 0,
+      elevation: 0,
+    };
+  }
+  return shadows[level];
+}
+
 export const tabularNums = ['tabular-nums'] as const;

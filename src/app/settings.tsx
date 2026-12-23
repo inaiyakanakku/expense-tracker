@@ -39,13 +39,19 @@ import {
   subscribeSyncStatus,
   updateUserProfile,
 } from '../services/syncService';
+import {
+  THEME_CATEGORIES,
+  THEME_PRESETS,
+  ThemePresetId,
+} from '../theme/presets';
+import { saveThemePresetPreference } from '../services/themePreference';
 import { ThemeMode, radii, shadows, spacing } from '../theme/tokens';
 import { validateAmountField, validateBoundedText, validateMobile } from '../utils/validation';
 
 const THEME_MODES: { key: ThemeMode; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
-  { key: 'system', label: 'System', icon: 'phone-portrait-outline' },
   { key: 'light', label: 'Light', icon: 'sunny-outline' },
   { key: 'dark', label: 'Dark', icon: 'moon-outline' },
+  { key: 'system', label: 'System Default', icon: 'phone-portrait-outline' },
 ];
 
 export default function SettingsScreen() {
@@ -199,6 +205,17 @@ export default function SettingsScreen() {
     }
   }
 
+  async function handlePresetSelect(presetId: ThemePresetId) {
+    try {
+      await saveThemePresetPreference(presetId);
+    } catch (err) {
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Unable to apply theme preset.',
+      });
+    }
+  }
+
   async function handleThemeSelect(mode: ThemeMode) {
     try {
       await updateUserProfile({ theme: mode });
@@ -329,7 +346,7 @@ export default function SettingsScreen() {
         ]}
       >
         <Text style={[styles.helperText, { color: colors.textMuted }]}>
-          Choose how SpendCare looks on this device.
+          Choose Light, Dark, or System Default, then pick from 15 curated themes.
         </Text>
         <View style={styles.themeRow}>
           {THEME_MODES.map((item) => {
@@ -340,18 +357,19 @@ export default function SettingsScreen() {
                 style={[
                   styles.themeChip,
                   {
-                    backgroundColor: active ? colors.heroBg : colors.surfaceMuted,
-                    borderColor: active ? colors.accent : colors.borderStrong,
+                    backgroundColor: active ? colors.accent : colors.surfaceMuted,
+                    borderColor: active ? colors.accent : colors.border,
                   },
                 ]}
                 onPress={() => handleThemeSelect(item.key)}
               >
                 <Ionicons
                   name={item.icon}
-                  size={16}
-                  color={active ? colors.accentLightText : colors.textSecondary}
+                  size={15}
+                  color={active ? colors.textOnDark : colors.textSecondary}
                 />
                 <Text
+                  numberOfLines={1}
                   style={[
                     styles.themeChipText,
                     { color: active ? colors.textOnDark : colors.text },
@@ -360,6 +378,59 @@ export default function SettingsScreen() {
                   {item.label}
                 </Text>
               </Pressable>
+            );
+          })}
+        </View>
+
+        <View style={styles.presetSections}>
+          {THEME_CATEGORIES.map((category) => {
+            const items = THEME_PRESETS.filter((p) => p.category === category.id);
+            return (
+              <View key={category.id} style={styles.presetCatBlock}>
+                <Text style={[styles.presetCatTitle, { color: colors.text }]}>
+                  {category.title}
+                </Text>
+                <View style={styles.presetGrid}>
+                  {items.map((preset) => {
+                    const selected = theme.presetId === preset.id;
+                    const modeTokens = theme.isDark ? preset.dark : preset.light;
+                    return (
+                      <Pressable
+                        key={preset.id}
+                        accessibilityLabel={`Select ${preset.name} theme`}
+                        style={[
+                          styles.presetCard,
+                          {
+                            backgroundColor: modeTokens.card,
+                            borderColor: selected ? preset.primary : modeTokens.border,
+                            borderWidth: selected ? 2 : 1,
+                          },
+                        ]}
+                        onPress={() => handlePresetSelect(preset.id)}
+                      >
+                        <View style={styles.swatchRow}>
+                          <View style={[styles.swatchDot, { backgroundColor: preset.primary }]} />
+                          <View style={[styles.swatchDot, { backgroundColor: modeTokens.background, borderWidth: 1, borderColor: modeTokens.border }]} />
+                          <View style={[styles.swatchDot, { backgroundColor: modeTokens.income }]} />
+                          <View style={[styles.swatchDot, { backgroundColor: modeTokens.expense }]} />
+                        </View>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.presetName, { color: modeTokens.textPrimary }]}
+                        >
+                          {preset.number}. {preset.name}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.presetSub, { color: modeTokens.textSecondary }]}
+                        >
+                          {selected ? 'Active' : preset.primary}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
             );
           })}
         </View>
@@ -744,7 +815,21 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     borderWidth: 1,
   },
-  themeChipText: { fontSize: 13, fontWeight: '700' },
+  themeChipText: { fontSize: 12, fontWeight: '700' },
+  presetSections: { marginTop: 14, gap: 12 },
+  presetCatBlock: { gap: 6 },
+  presetCatTitle: { fontSize: 12, fontWeight: '800', letterSpacing: 0.2 },
+  presetGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  presetCard: {
+    width: '48.5%',
+    borderRadius: radii.md,
+    padding: 10,
+    gap: 5,
+  },
+  swatchRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  swatchDot: { width: 12, height: 12, borderRadius: 6 },
+  presetName: { fontSize: 12, fontWeight: '700' },
+  presetSub: { fontSize: 10, fontWeight: '600' },
   avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   avatarImg: { width: 64, height: 64, borderRadius: radii.pill },
   avatarPlaceholder: {
