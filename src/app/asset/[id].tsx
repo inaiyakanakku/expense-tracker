@@ -27,7 +27,7 @@ import { exportAssetServiceReportPdf } from '../../services/exportService';
 import { getFuelExpensesForAsset } from '../../db/repositories/expenseRepo';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
-import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
+import { colors, pageContentLayout, radii, spacing, tabularNums } from '../../theme/tokens';
 import { getDueStatus, getLocalDateStr } from '../../utils/dates';
 import {
   FuelEfficiencySummary,
@@ -39,7 +39,7 @@ export default function AssetDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   useCurrency();
-  const { colors: themeColors } = useAppTheme();
+  const { colors: themeColors, elevation } = useAppTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const [asset, setAsset] = useState<AssetDetailRow | null>(null);
@@ -177,36 +177,62 @@ export default function AssetDetailScreen() {
   return (
     <View style={[styles.container, { backgroundColor: themeColors.bg }]}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        <View style={[styles.heroCard, shadows.card]}>
+        <View
+          style={[
+            styles.heroCard,
+            elevation.card,
+            {
+              backgroundColor: themeColors.heroBg,
+              borderWidth: 1,
+              borderColor: themeColors.border,
+              borderTopWidth: 4,
+              borderTopColor: themeColors.accent,
+            },
+          ]}
+        >
           <View style={styles.heroHeaderRow}>
-            <View style={styles.heroIconBadge}>
+            <View
+              style={[
+                styles.heroIconBadge,
+                { backgroundColor: themeColors.accentSoft },
+              ]}
+            >
               <Ionicons
                 name={getAssetTypeIcon(asset.asset_type)}
                 size={22}
-                color={colors.accentLightText}
+                color={themeColors.accent}
               />
             </View>
             <View style={styles.heroTitleCol}>
-              <Text style={styles.assetName}>{asset.name}</Text>
-              <Text style={styles.metaSub}>
+              <Text style={[styles.assetName, { color: themeColors.text }]}>{asset.name}</Text>
+              <Text style={[styles.metaSub, { color: themeColors.textSecondary }]}>
                 {[asset.brand, asset.model, asset.identifier_code].filter(Boolean).join(' · ') ||
                   asset.asset_type.replace('_', ' ')}
               </Text>
             </View>
             <View style={styles.heroActionGroup}>
               <Pressable
-                style={styles.heroMiniBtn}
+                style={[
+                  styles.heroMiniBtn,
+                  {
+                    backgroundColor: themeColors.heroSurface,
+                    borderColor: themeColors.border,
+                    borderWidth: 1,
+                  },
+                ]}
                 onPress={() =>
                   router.push({ pathname: '/asset/edit', params: { id: asset.id } })
                 }
               >
-                <Text style={styles.heroMiniBtnText}>Edit</Text>
+                <Text style={[styles.heroMiniBtnText, { color: themeColors.text }]}>Edit</Text>
               </Pressable>
               <Pressable
                 style={[styles.heroMiniBtn, styles.heroArchiveBtn]}
                 onPress={handleArchiveAsset}
               >
-                <Text style={styles.heroArchiveText}>Archive</Text>
+                <Text style={[styles.heroArchiveText, { color: themeColors.dangerText }]}>
+                  Archive
+                </Text>
               </Pressable>
             </View>
           </View>
@@ -472,7 +498,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
   centered: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   mutedText: { fontSize: 13, color: colors.textMuted },
-  scrollContent: { padding: spacing.lg, paddingBottom: 110 },
+  scrollContent: { padding: spacing.lg, paddingBottom: 110, ...pageContentLayout },
   heroCard: {
     backgroundColor: colors.heroBg,
     borderRadius: radii.xl,

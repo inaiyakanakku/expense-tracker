@@ -15,6 +15,8 @@ import { SmartFillCard } from '../../components/SmartFillCard';
 import { ASSET_TEMPLATES } from '../../constants/assetTemplates';
 import { createAssetFromTemplate } from '../../db/seed';
 import { useCurrency } from '../../hooks/useCurrency';
+import { useAppTheme } from '../../hooks/useAppTheme';
+import { pageContentLayout, spacing } from '../../theme/tokens';
 import { addMonthsClamped, getLocalDateStr, isValidIsoDate } from '../../utils/dates';
 import {
   validateAmountField,
@@ -28,6 +30,7 @@ export default function AddAssetScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const currency = useCurrency();
+  const { colors: themeColors } = useAppTheme();
   const todayStr = useMemo(() => getLocalDateStr(), []);
 
   const [selectedType, setSelectedType] = useState<string>(ASSET_TEMPLATES[0].assetType);
@@ -156,7 +159,7 @@ export default function AddAssetScreen() {
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: themeColors.bg }]}>
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <FormErrorBanner message={formError} />
         <SmartFillCard
@@ -332,7 +335,7 @@ export default function AddAssetScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
-  scrollContent: { padding: 16, paddingBottom: 100 },
+  scrollContent: { padding: spacing.lg, paddingBottom: 100, ...pageContentLayout },
   sectionTitle: {
     fontSize: 14,
     fontWeight: '700',

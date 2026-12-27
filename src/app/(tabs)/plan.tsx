@@ -45,7 +45,7 @@ import {
 } from '../../db/repositories/recurringRepo';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { useCurrency } from '../../hooks/useCurrency';
-import { radii, shadows, spacing, tabularNums } from '../../theme/tokens';
+import { pageContentLayout, radii, spacing, tabularNums } from '../../theme/tokens';
 import {
   getLocalDateStr,
   getLocalYearMonth,
@@ -57,7 +57,7 @@ type PlanSection = 'fixed' | 'income' | 'friends';
 
 export default function PlanScreen() {
   useCurrency();
-  const { colors } = useAppTheme();
+  const { colors, elevation } = useAppTheme();
 
   const [yearMonth, setYearMonth] = useState(() => getLocalYearMonth());
   const [section, setSection] = useState<PlanSection>('fixed');
@@ -346,42 +346,57 @@ export default function PlanScreen() {
       keyboardShouldPersistTaps="handled"
     >
       {/* Monthly Cashflow Hero Card */}
-      <View style={[styles.heroCard, shadows.card]}>
+      <View
+        style={[
+          styles.heroCard,
+          elevation.card,
+          {
+            backgroundColor: colors.heroBg,
+            borderColor: colors.border,
+            borderWidth: 1,
+            paddingTop: 0,
+            overflow: 'hidden',
+          },
+        ]}
+      >
+        <View style={{ height: 4, backgroundColor: colors.accent, marginHorizontal: -spacing.lg, marginBottom: spacing.md }} />
         <View style={styles.monthRow}>
           <Pressable
             accessibilityLabel="Previous month"
-            style={styles.monthBtn}
+            style={[styles.monthBtn, { backgroundColor: colors.heroSurface, borderWidth: 1, borderColor: colors.border }]}
             onPress={() => setYearMonth((m) => shiftYearMonth(m, -1))}
           >
-            <Ionicons name="chevron-back" size={16} color="#CBD5E1" />
+            <Ionicons name="chevron-back" size={16} color={colors.text} />
           </Pressable>
-          <Text style={styles.monthTitle}>{yearMonth} Cashflow</Text>
+          <Text style={[styles.monthTitle, { color: colors.text }]}>{yearMonth} Cashflow</Text>
           <Pressable
             accessibilityLabel="Next month"
-            style={styles.monthBtn}
+            style={[styles.monthBtn, { backgroundColor: colors.heroSurface, borderWidth: 1, borderColor: colors.border }]}
             onPress={() => setYearMonth((m) => shiftYearMonth(m, 1))}
           >
-            <Ionicons name="chevron-forward" size={16} color="#CBD5E1" />
+            <Ionicons name="chevron-forward" size={16} color={colors.text} />
           </Pressable>
         </View>
 
         <View style={styles.kpiGrid}>
-          <View style={styles.kpiCell}>
-            <Text style={styles.kpiLabel}>Income</Text>
-            <Text style={[styles.kpiValue, { color: '#5EEAD4' }]}>
+          <View style={[styles.kpiCell, { backgroundColor: colors.heroSurface, borderWidth: 1, borderColor: colors.border }]}>
+            <Text style={[styles.kpiLabel, { color: colors.textSecondary }]}>Income</Text>
+            <Text style={[styles.kpiValue, { color: colors.successText }]}>
               {formatMoney(incomeTotal)}
             </Text>
           </View>
-          <View style={styles.kpiCell}>
-            <Text style={styles.kpiLabel}>Spent</Text>
-            <Text style={styles.kpiValue}>{formatMoney(expenseTotal)}</Text>
+          <View style={[styles.kpiCell, { backgroundColor: colors.heroSurface, borderWidth: 1, borderColor: colors.border }]}>
+            <Text style={[styles.kpiLabel, { color: colors.textSecondary }]}>Spent</Text>
+            <Text style={[styles.kpiValue, { color: colors.text }]}>
+              {formatMoney(expenseTotal)}
+            </Text>
           </View>
-          <View style={styles.kpiCell}>
-            <Text style={styles.kpiLabel}>Net</Text>
+          <View style={[styles.kpiCell, { backgroundColor: colors.heroSurface, borderWidth: 1, borderColor: colors.border }]}>
+            <Text style={[styles.kpiLabel, { color: colors.textSecondary }]}>Net</Text>
             <Text
               style={[
                 styles.kpiValue,
-                { color: netMinor >= 0 ? '#86EFAC' : '#FCA5A5' },
+                { color: netMinor >= 0 ? colors.successText : colors.dangerText },
               ]}
             >
               {formatMoney(netMinor)}
@@ -390,10 +405,10 @@ export default function PlanScreen() {
         </View>
 
         <View style={styles.heroFooter}>
-          <Text style={styles.heroFootText}>
+          <Text style={[styles.heroFootText, { color: colors.textSecondary }]}>
             Fixed/mo: {formatMoney(fixedTotal)}
           </Text>
-          <Text style={styles.heroFootText}>
+          <Text style={[styles.heroFootText, { color: colors.textSecondary }]}>
             To Collect: {formatMoney(recSummary.totalPendingMinor)}
           </Text>
         </View>
@@ -1179,9 +1194,7 @@ const styles = StyleSheet.create({
   content: {
     padding: spacing.lg,
     paddingBottom: 40,
-    width: '100%',
-    maxWidth: 760,
-    alignSelf: 'center',
+    ...pageContentLayout,
   },
   heroCard: {
     backgroundColor: '#0F172A',

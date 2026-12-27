@@ -14,6 +14,8 @@ import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { SmartFillCard } from '../../components/SmartFillCard';
 import { getAssetDetailBundle, updateAssetDetails } from '../../db/repositories/assetRepo';
 import { useCurrency } from '../../hooks/useCurrency';
+import { useAppTheme } from '../../hooks/useAppTheme';
+import { pageContentLayout, spacing } from '../../theme/tokens';
 import {
   validateAmountField,
   validateBoundedText,
@@ -26,6 +28,7 @@ export default function EditAssetScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const currency = useCurrency();
+  const { colors: themeColors } = useAppTheme();
   const { id } = useLocalSearchParams<{ id?: string }>();
 
   const [name, setName] = useState('');
@@ -150,7 +153,7 @@ export default function EditAssetScreen() {
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: themeColors.bg }]}>
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <FormErrorBanner message={formError} />
         <SmartFillCard
@@ -270,7 +273,7 @@ export default function EditAssetScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
-  scrollContent: { padding: 16, paddingBottom: 100 },
+  scrollContent: { padding: spacing.lg, paddingBottom: 100, ...pageContentLayout },
   label: { fontSize: 12, fontWeight: '600', color: '#475569', marginBottom: 4 },
   input: {
     backgroundColor: '#FFFFFF',

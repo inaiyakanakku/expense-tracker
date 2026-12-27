@@ -41,7 +41,7 @@ import {
   syncNow,
   updateUserProfile,
 } from '../../services/syncService';
-import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
+import { colors, pageContentLayout, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
 import { formatAuthError } from '../../utils/authErrors';
 import {
   getDueStatus,
@@ -349,8 +349,13 @@ export default function InsightsScreen() {
         Repair-vs-Replace Watch
       </Text>
       {repairWatch.length === 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.muted}>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+          ]}
+        >
+          <Text style={[styles.muted, { color: themeColors.textSecondary }]}>
             No assets have exceeded 40% of their purchase price in cumulative repairs.
           </Text>
         </View>
@@ -373,7 +378,9 @@ export default function InsightsScreen() {
       )}
 
       <View style={styles.sectionHeaderRow}>
-        <Text style={styles.sectionTitle}>Spending by Category ({yearMonth})</Text>
+        <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+          Spending by Category ({yearMonth})
+        </Text>
         <View style={styles.monthStepper}>
           <Pressable
             accessibilityLabel="Previous month"
@@ -424,10 +431,19 @@ export default function InsightsScreen() {
         )}
       </View>
 
-      <Text style={styles.sectionTitle}>Upcoming Reminders (Next 45 Days)</Text>
+      <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+        Upcoming Reminders (Next 45 Days)
+      </Text>
       {queue.length === 0 ? (
-        <View style={styles.card}>
-          <Text style={styles.muted}>No upcoming maintenance or renewal alerts in this window.</Text>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+          ]}
+        >
+          <Text style={[styles.muted, { color: themeColors.textSecondary }]}>
+            No upcoming maintenance or renewal alerts in this window.
+          </Text>
         </View>
       ) : (
         queue.map((item) => {
@@ -468,7 +484,7 @@ export default function InsightsScreen() {
                   ) : null}
                 </View>
               </View>
-              <Text style={styles.queueCta}>Log →</Text>
+              <Text style={[styles.queueCta, { color: themeColors.accent }]}>Log →</Text>
             </Pressable>
           );
         })
@@ -551,8 +567,15 @@ export default function InsightsScreen() {
         )}
       </View>
 
-      <Text style={styles.sectionTitle}>Cloud Sync (Firebase)</Text>
-      <View style={styles.card}>
+      <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+        Cloud Sync (Firebase)
+      </Text>
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+        ]}
+      >
         <View style={styles.syncHeaderRow}>
           <View
             style={[
@@ -700,70 +723,109 @@ export default function InsightsScreen() {
             )}
 
             <Pressable
-              style={styles.backupBtnPrimary}
+              style={[styles.backupBtnPrimary, { backgroundColor: themeColors.accent }]}
               disabled={busyAction !== null || syncStatus.isSyncing}
               onPress={handleSyncNow}
             >
-              <Text style={styles.backupBtnPrimaryText}>
+              <Text style={[styles.backupBtnPrimaryText, { color: themeColors.textOnDark }]}>
                 {syncStatus.isSyncing || busyAction === 'sync' ? 'Syncing...' : 'Sync Now'}
               </Text>
             </Pressable>
             <Pressable
-              style={styles.backupBtnSecondary}
+              style={[
+                styles.backupBtnSecondary,
+                {
+                  backgroundColor: themeColors.surfaceMuted,
+                  borderWidth: 1,
+                  borderColor: themeColors.border,
+                },
+              ]}
               disabled={busyAction !== null}
               onPress={handleSignOut}
             >
-              <Text style={styles.backupBtnSecondaryText}>Sign Out</Text>
+              <Text style={[styles.backupBtnSecondaryText, { color: themeColors.text }]}>
+                Sign Out
+              </Text>
             </Pressable>
           </View>
         ) : (
           <View style={styles.backupActions}>
-            <Text style={styles.backupSub}>
+            <Text style={[styles.backupSub, { color: themeColors.textSecondary }]}>
               Sign in or create an account to automatically sync your local SQLite ledger and
               currency preference across devices.
             </Text>
             <View style={styles.twoActionRow}>
               <Pressable
-                style={[styles.backupBtnPrimary, styles.halfBtn]}
+                style={[
+                  styles.backupBtnPrimary,
+                  styles.halfBtn,
+                  { backgroundColor: themeColors.accent },
+                ]}
                 disabled={busyAction !== null}
                 onPress={() => router.push('/auth/sign-in')}
               >
-                <Text style={styles.backupBtnPrimaryText}>Sign In</Text>
+                <Text style={[styles.backupBtnPrimaryText, { color: themeColors.textOnDark }]}>
+                  Sign In
+                </Text>
               </Pressable>
               <Pressable
-                style={[styles.backupBtnSecondary, styles.halfBtn]}
+                style={[
+                  styles.backupBtnSecondary,
+                  styles.halfBtn,
+                  {
+                    backgroundColor: themeColors.surfaceMuted,
+                    borderWidth: 1,
+                    borderColor: themeColors.border,
+                  },
+                ]}
                 disabled={busyAction !== null}
                 onPress={() => router.push('/auth/sign-up')}
               >
-                <Text style={styles.backupBtnSecondaryText}>Sign Up</Text>
+                <Text style={[styles.backupBtnSecondaryText, { color: themeColors.text }]}>
+                  Sign Up
+                </Text>
               </Pressable>
             </View>
             <Pressable
-              style={styles.googleQuickBtn}
+              style={[
+                styles.googleQuickBtn,
+                {
+                  backgroundColor: themeColors.surface,
+                  borderColor: themeColors.border,
+                },
+              ]}
               disabled={busyAction !== null}
               onPress={handleGoogleQuickSignIn}
             >
               <Text style={styles.googleBadge}>G</Text>
-              <Text style={styles.googleQuickBtnText}>
+              <Text style={[styles.googleQuickBtnText, { color: themeColors.text }]}>
                 {busyAction === 'auth' ? 'Connecting Google...' : 'Continue with Google'}
               </Text>
             </Pressable>
 
-            <Text style={styles.currencyLabel}>Display Currency</Text>
+            <Text style={[styles.currencyLabel, { color: themeColors.textSecondary }]}>
+              Display Currency
+            </Text>
             <View style={styles.currencyRow}>
               {SUPPORTED_CURRENCIES.map((item) => {
                 const active = currency.code === item.code;
                 return (
                   <Pressable
                     key={item.code}
-                    style={[styles.currencyChip, active && styles.currencyChipActive]}
+                    style={[
+                      styles.currencyChip,
+                      {
+                        backgroundColor: active ? themeColors.accent : themeColors.surfaceMuted,
+                        borderColor: active ? themeColors.accent : themeColors.border,
+                      },
+                    ]}
                     disabled={busyAction !== null}
                     onPress={() => handleQuickCurrencyChange(item.code)}
                   >
                     <Text
                       style={[
                         styles.currencyChipText,
-                        active && styles.currencyChipTextActive,
+                        { color: active ? themeColors.textOnDark : themeColors.textSecondary },
                       ]}
                     >
                       {item.code} ({item.symbol.trim()})
@@ -776,37 +838,56 @@ export default function InsightsScreen() {
         )}
       </View>
 
-      <Text style={styles.sectionTitle}>Data & Backup</Text>
-      <View style={styles.card}>
-        <Text style={styles.backupSub}>
+      <Text style={[styles.sectionTitle, { color: themeColors.text }]}>Data & Backup</Text>
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+        ]}
+      >
+        <Text style={[styles.backupSub, { color: themeColors.textSecondary }]}>
           Keep offline backups of your ledger, asset templates, and schedules or export a CSV for
           spreadsheets.
         </Text>
         <View style={styles.backupActions}>
           <Pressable
-            style={styles.backupBtnPrimary}
+            style={[styles.backupBtnPrimary, { backgroundColor: themeColors.accent }]}
             disabled={busyAction !== null}
             onPress={handleExportJson}
           >
-            <Text style={styles.backupBtnPrimaryText}>
+            <Text style={[styles.backupBtnPrimaryText, { color: themeColors.textOnDark }]}>
               {busyAction === 'json' ? 'Exporting JSON...' : 'Export JSON Backup'}
             </Text>
           </Pressable>
           <Pressable
-            style={styles.backupBtnSecondary}
+            style={[
+              styles.backupBtnSecondary,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderWidth: 1,
+                borderColor: themeColors.border,
+              },
+            ]}
             disabled={busyAction !== null}
             onPress={handleExportCsv}
           >
-            <Text style={styles.backupBtnSecondaryText}>
+            <Text style={[styles.backupBtnSecondaryText, { color: themeColors.text }]}>
               {busyAction === 'csv' ? 'Exporting CSV...' : 'Export CSV Ledger'}
             </Text>
           </Pressable>
           <Pressable
-            style={styles.backupBtnSecondary}
+            style={[
+              styles.backupBtnSecondary,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderWidth: 1,
+                borderColor: themeColors.border,
+              },
+            ]}
             disabled={busyAction !== null}
             onPress={handleRestoreBackup}
           >
-            <Text style={styles.backupBtnSecondaryText}>
+            <Text style={[styles.backupBtnSecondaryText, { color: themeColors.text }]}>
               {busyAction === 'restore' ? 'Restoring...' : 'Restore Backup'}
             </Text>
           </Pressable>
@@ -818,7 +899,7 @@ export default function InsightsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: spacing.lg, paddingBottom: 44 },
+  content: { padding: spacing.lg, paddingBottom: 44, ...pageContentLayout },
   heading: { fontSize: 22, fontWeight: '800', color: colors.text, marginBottom: spacing.md },
   sectionHeaderRow: {
     flexDirection: 'row',

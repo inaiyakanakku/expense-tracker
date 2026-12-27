@@ -7,7 +7,11 @@ import {
   setAppThemePresetId,
 } from '../theme/presets';
 import { getElevationStyle } from '../theme/tokens';
-import { buildThemeColorsFromSemantic } from '../hooks/useAppTheme';
+import {
+  buildThemeColorsFromSemantic,
+  getAccessibleTextOnColor,
+  getContrastRatio,
+} from '../hooks/useAppTheme';
 
 const REQUIRED_SEMANTIC_KEYS = [
   'background',
@@ -67,5 +71,22 @@ describe('15-theme light/dark semantic token system', () => {
     expect(darkMapped.accent).toBe(preset.primary);
     expect(darkMapped.successText).toBe(preset.dark.income);
     expect(darkMapped.dangerText).toBe(preset.dark.expense);
+  });
+
+  it('meets WCAG AA (>= 4.5:1) contrast for ALL 15 themes in both light and dark modes', () => {
+    for (const preset of THEME_PRESETS) {
+      for (const mode of ['light', 'dark'] as const) {
+        const tokens = preset[mode];
+        expect(getContrastRatio(tokens.textPrimary, tokens.background)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(tokens.textPrimary, tokens.surface)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(tokens.textPrimary, tokens.card)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(tokens.textSecondary, tokens.surface)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(tokens.textSecondary, tokens.card)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(tokens.income, tokens.surface)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(tokens.expense, tokens.surface)).toBeGreaterThanOrEqual(4.5);
+        const onPrimary = getAccessibleTextOnColor(tokens.primary);
+        expect(getContrastRatio(onPrimary, tokens.primary)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 });

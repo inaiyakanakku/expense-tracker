@@ -15,7 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
-import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
+import { colors, pageContentLayout, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -827,7 +827,7 @@ export default function AddExpenseScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  scrollContent: { padding: spacing.lg, paddingBottom: 120 },
+  scrollContent: { padding: spacing.lg, paddingBottom: 120, ...pageContentLayout },
   amountCard: {
     backgroundColor: colors.surface,
     borderRadius: radii.lg,

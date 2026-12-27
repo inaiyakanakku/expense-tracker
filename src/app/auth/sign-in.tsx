@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { useAppTheme } from '../../hooks/useAppTheme';
+import { pageContentLayout, spacing } from '../../theme/tokens';
 import { isFirebaseConfigured } from '../../services/firebaseClient';
 import { signInWithEmail, signInWithGoogle } from '../../services/syncService';
 import { formatAuthError } from '../../utils/authErrors';
@@ -97,7 +98,7 @@ export default function SignInScreen() {
         ]}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.heroCard}>
+        <View style={[styles.heroCard, { backgroundColor: themeColors.heroBg }]}>
           <View style={styles.brandRow}>
             <View style={styles.logoBadge}>
               <Image
@@ -210,7 +211,7 @@ export default function SignInScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
-  scrollContent: { padding: 16 },
+  scrollContent: { padding: spacing.lg, ...pageContentLayout },
   heroCard: {
     backgroundColor: '#0F172A',
     borderRadius: 18,

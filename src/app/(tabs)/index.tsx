@@ -17,7 +17,7 @@ import { ExpenseListItem, listExpenses } from '../../db/repositories/expenseRepo
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { evaluateBudgetStatus, getMonthlyBudgetMinor } from '../../services/budgetService';
-import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
+import { colors, pageContentLayout, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
 import {
   getDueStatus,
   getLocalDatePlusDays,
@@ -45,7 +45,7 @@ interface DueSoonItem {
 export default function HomeDashboardScreen() {
   const router = useRouter();
   useCurrency();
-  const { colors: themeColors } = useAppTheme();
+  const { colors: themeColors, elevation } = useAppTheme();
   const [yearMonth, setYearMonth] = useState(() => getLocalYearMonth());
 
   const [filterMode, setFilterMode] = useState<SpendFilterMode>('all');
@@ -141,22 +141,50 @@ export default function HomeDashboardScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         ListHeaderComponent={
           <View>
-            <View style={[styles.summaryCard, shadows.card]}>
+            <View
+              style={[
+                styles.summaryCard,
+                elevation.card,
+                {
+                  backgroundColor: themeColors.heroBg,
+                  borderWidth: 1,
+                  borderColor: themeColors.border,
+                  paddingTop: 0,
+                  overflow: 'hidden',
+                },
+              ]}
+            >
+              <View style={{ height: 4, backgroundColor: themeColors.accent, marginHorizontal: -spacing.lg, marginBottom: spacing.md }} />
               <View style={styles.summaryTopRow}>
                 <View style={styles.monthStepper}>
                   <Pressable
                     accessibilityLabel="Previous month"
-                    style={({ pressed }) => [styles.monthBtn, pressed && styles.pressed]}
+                    style={({ pressed }) => [
+                      styles.monthBtn,
+                      {
+                        backgroundColor: themeColors.heroSurface,
+                        borderWidth: 1,
+                        borderColor: themeColors.border,
+                      },
+                      pressed && styles.pressed,
+                    ]}
                     onPress={() => setYearMonth((m) => shiftYearMonth(m, -1))}
                   >
-                    <Ionicons name="chevron-back" size={14} color={colors.textOnDarkMuted} />
+                    <Ionicons name="chevron-back" size={14} color={themeColors.text} />
                   </Pressable>
-                  <Text style={styles.monthLabel}>Month: {yearMonth}</Text>
+                  <Text style={[styles.monthLabel, { color: themeColors.text }]}>
+                    Month: {yearMonth}
+                  </Text>
                   <Pressable
                     accessibilityLabel="Next month"
                     disabled={isCurrentMonth}
                     style={({ pressed }) => [
                       styles.monthBtn,
+                      {
+                        backgroundColor: themeColors.heroSurface,
+                        borderWidth: 1,
+                        borderColor: themeColors.border,
+                      },
                       isCurrentMonth && styles.monthBtnDisabled,
                       pressed && styles.pressed,
                     ]}
@@ -165,20 +193,37 @@ export default function HomeDashboardScreen() {
                     <Ionicons
                       name="chevron-forward"
                       size={14}
-                      color={isCurrentMonth ? colors.textMuted : colors.textOnDarkMuted}
+                      color={isCurrentMonth ? themeColors.textSubtle : themeColors.text}
                     />
                   </Pressable>
                 </View>
 
-                <View style={styles.toggleGroup}>
+                <View
+                  style={[
+                    styles.toggleGroup,
+                    {
+                      backgroundColor: themeColors.heroSurface,
+                      borderWidth: 1,
+                      borderColor: themeColors.border,
+                    },
+                  ]}
+                >
                   <Pressable
                     onPress={() => setFilterMode('all')}
-                    style={[styles.toggleBtn, filterMode === 'all' && styles.toggleBtnActive]}
+                    style={[
+                      styles.toggleBtn,
+                      filterMode === 'all' && { backgroundColor: themeColors.accent },
+                    ]}
                   >
                     <Text
                       style={[
                         styles.toggleText,
-                        filterMode === 'all' && styles.toggleTextActive,
+                        {
+                          color:
+                            filterMode === 'all'
+                              ? themeColors.textOnDark
+                              : themeColors.textSecondary,
+                        },
                       ]}
                     >
                       All Spend
@@ -188,13 +233,18 @@ export default function HomeDashboardScreen() {
                     onPress={() => setFilterMode('asset_only')}
                     style={[
                       styles.toggleBtn,
-                      filterMode === 'asset_only' && styles.toggleBtnActive,
+                      filterMode === 'asset_only' && { backgroundColor: themeColors.accent },
                     ]}
                   >
                     <Text
                       style={[
                         styles.toggleText,
-                        filterMode === 'asset_only' && styles.toggleTextActive,
+                        {
+                          color:
+                            filterMode === 'asset_only'
+                              ? themeColors.textOnDark
+                              : themeColors.textSecondary,
+                        },
                       ]}
                     >
                       Assets Only
@@ -203,31 +253,46 @@ export default function HomeDashboardScreen() {
                 </View>
               </View>
 
-              <Text style={styles.totalAmount}>{formatInr(displayedSpendMinor)}</Text>
+              <Text style={[styles.totalAmount, { color: themeColors.text }]}>
+                {formatInr(displayedSpendMinor)}
+              </Text>
 
-              <View style={styles.splitTrack}>
-                <View style={[styles.splitFillAsset, { width: `${assetSharePct}%` }]} />
+              <View
+                style={[
+                  styles.splitTrack,
+                  { backgroundColor: themeColors.border },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.splitFillAsset,
+                    { width: `${assetSharePct}%`, backgroundColor: themeColors.accent },
+                  ]}
+                />
               </View>
 
-              <Text style={styles.subBreakdown}>
+              <Text style={[styles.subBreakdown, { color: themeColors.textSecondary }]}>
                 General: {formatInr(summary.general_minor)} · Vehicles & Appliances:{' '}
                 {formatInr(summary.asset_minor)}
               </Text>
 
               {budgetStatus ? (
-                <View style={styles.budgetWrap}>
+                <View style={[styles.budgetWrap, { borderTopColor: themeColors.border }]}>
                   <View style={styles.budgetHeaderRow}>
-                    <Text style={styles.budgetLabel}>
+                    <Text style={[styles.budgetLabel, { color: themeColors.textSecondary }]}>
                       Budget: {formatInr(budgetStatus.budgetMinor)} ({budgetStatus.percentUsed}%)
                     </Text>
                     <Text
                       style={[
                         styles.budgetStateText,
-                        budgetStatus.state === 'over'
-                          ? styles.budgetOver
-                          : budgetStatus.state === 'warning'
-                          ? styles.budgetWarn
-                          : styles.budgetOk,
+                        {
+                          color:
+                            budgetStatus.state === 'over'
+                              ? themeColors.dangerText
+                              : budgetStatus.state === 'warning'
+                              ? themeColors.warningText
+                              : themeColors.successText,
+                        },
                       ]}
                     >
                       {budgetStatus.state === 'over'
@@ -235,7 +300,7 @@ export default function HomeDashboardScreen() {
                         : `${formatInr(budgetStatus.remainingMinor)} left`}
                     </Text>
                   </View>
-                  <View style={styles.budgetTrack}>
+                  <View style={[styles.budgetTrack, { backgroundColor: themeColors.border }]}>
                     <View
                       style={[
                         styles.budgetFill,
@@ -243,10 +308,10 @@ export default function HomeDashboardScreen() {
                           width: `${Math.min(100, budgetStatus.percentUsed)}%`,
                           backgroundColor:
                             budgetStatus.state === 'over'
-                              ? '#EF4444'
+                              ? themeColors.dangerText
                               : budgetStatus.state === 'warning'
-                              ? '#F59E0B'
-                              : '#14B8A6',
+                              ? '#D97706'
+                              : themeColors.accent,
                         },
                       ]}
                     />
@@ -258,14 +323,26 @@ export default function HomeDashboardScreen() {
             <View style={styles.sectionHeaderRow}>
               <Text style={[styles.sectionTitle, { color: themeColors.text }]}>Due Soon</Text>
               <Pressable onPress={() => router.push('/(tabs)/assets')}>
-                <Text style={styles.linkText}>All Assets</Text>
+                <Text style={[styles.linkText, { color: themeColors.accent }]}>All Assets</Text>
               </Pressable>
             </View>
 
             {dueSoon.length === 0 ? (
-              <View style={styles.emptyDueCard}>
-                <Ionicons name="checkmark-circle-outline" size={18} color={colors.accent} />
-                <Text style={styles.emptyDueText}>
+              <View
+                style={[
+                  styles.emptyDueCard,
+                  {
+                    backgroundColor: themeColors.surface,
+                    borderColor: themeColors.border,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="checkmark-circle-outline"
+                  size={18}
+                  color={themeColors.accent}
+                />
+                <Text style={[styles.emptyDueText, { color: themeColors.textSecondary }]}>
                   No maintenance or renewals due within the next 21 days.
                 </Text>
               </View>
@@ -448,7 +525,12 @@ export default function HomeDashboardScreen() {
       />
 
       <Pressable
-        style={({ pressed }) => [styles.fab, shadows.floating, pressed && styles.pressed]}
+        style={({ pressed }) => [
+          styles.fab,
+          elevation.floating,
+          { backgroundColor: themeColors.accent },
+          pressed && styles.pressed,
+        ]}
         onPress={() => router.push('/expense/add')}
       >
         <Text style={styles.fabText}>+ Add Expense</Text>
@@ -459,7 +541,7 @@ export default function HomeDashboardScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  listContent: { padding: spacing.lg, paddingBottom: 104 },
+  listContent: { padding: spacing.lg, paddingBottom: 104, ...pageContentLayout },
   pressed: { opacity: 0.85 },
   summaryCard: {
     backgroundColor: colors.heroBg,

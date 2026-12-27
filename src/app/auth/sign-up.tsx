@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { CurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/currencies';
 import { useAppTheme } from '../../hooks/useAppTheme';
+import { pageContentLayout, spacing } from '../../theme/tokens';
 import { isFirebaseConfigured } from '../../services/firebaseClient';
 import { signInWithGoogle, signUpWithProfile } from '../../services/syncService';
 import { formatAuthError } from '../../utils/authErrors';
@@ -134,7 +135,7 @@ export default function SignUpScreen() {
         ]}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.heroCard}>
+        <View style={[styles.heroCard, { backgroundColor: themeColors.heroBg }]}>
           <View style={styles.brandRow}>
             <View style={styles.logoBadge}>
               <Image
@@ -294,7 +295,7 @@ export default function SignUpScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
-  scrollContent: { padding: 16 },
+  scrollContent: { padding: spacing.lg, ...pageContentLayout },
   heroCard: {
     backgroundColor: '#0F172A',
     borderRadius: 18,

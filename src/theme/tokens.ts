@@ -123,6 +123,14 @@ export const spacing = {
   xxl: 24,
 } as const;
 
+export const LAYOUT_MAX_WIDTH = 720;
+
+export const pageContentLayout: ViewStyle = {
+  width: '100%',
+  maxWidth: LAYOUT_MAX_WIDTH,
+  alignSelf: 'center',
+};
+
 export const radii = {
   sm: 8,
   md: 12,

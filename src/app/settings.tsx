@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -45,7 +46,7 @@ import {
   ThemePresetId,
 } from '../theme/presets';
 import { saveThemePresetPreference } from '../services/themePreference';
-import { ThemeMode, radii, shadows, spacing } from '../theme/tokens';
+import { ThemeMode, pageContentLayout, radii, shadows, spacing } from '../theme/tokens';
 import { validateAmountField, validateBoundedText, validateMobile } from '../utils/validation';
 
 const THEME_MODES: { key: ThemeMode; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
@@ -76,6 +77,7 @@ export default function SettingsScreen() {
   const [syncingReceipts, setSyncingReceipts] = useState(false);
   const [budgetInput, setBudgetInput] = useState('');
   const [savingBudget, setSavingBudget] = useState(false);
+  const [themeModalOpen, setThemeModalOpen] = useState(false);
 
   useEffect(() => {
     const unsub = subscribeHouseholdInfo(setHousehold);
@@ -382,58 +384,140 @@ export default function SettingsScreen() {
           })}
         </View>
 
-        <View style={styles.presetSections}>
-          {THEME_CATEGORIES.map((category) => {
-            const items = THEME_PRESETS.filter((p) => p.category === category.id);
-            return (
-              <View key={category.id} style={styles.presetCatBlock}>
-                <Text style={[styles.presetCatTitle, { color: colors.text }]}>
-                  {category.title}
+        <Text style={[styles.label, { color: colors.textSecondary, marginTop: 12 }]}>
+          Theme Palette
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Select theme palette"
+          style={[
+            styles.selectBox,
+            {
+              backgroundColor: colors.surfaceMuted,
+              borderColor: colors.borderStrong,
+            },
+          ]}
+          onPress={() => setThemeModalOpen(true)}
+        >
+          <View style={styles.swatchRow}>
+            <View style={[styles.swatchDot, { backgroundColor: theme.preset.primary }]} />
+            <View
+              style={[
+                styles.swatchDot,
+                {
+                  backgroundColor: theme.semantic.background,
+                  borderWidth: 1,
+                  borderColor: theme.semantic.border,
+                },
+              ]}
+            />
+            <View style={[styles.swatchDot, { backgroundColor: theme.semantic.income }]} />
+            <View style={[styles.swatchDot, { backgroundColor: theme.semantic.expense }]} />
+          </View>
+          <Text numberOfLines={1} style={[styles.selectText, { color: colors.text }]}>
+            {theme.preset.number}. {theme.preset.name}
+          </Text>
+          <Ionicons name="chevron-down" size={18} color={colors.textSecondary} />
+        </Pressable>
+
+        <Modal
+          visible={themeModalOpen}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setThemeModalOpen(false)}
+        >
+          <Pressable
+            style={styles.modalBackdrop}
+            onPress={() => setThemeModalOpen(false)}
+          >
+            <Pressable
+              style={[
+                styles.modalSheet,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+              onPress={() => {}}
+            >
+              <View style={styles.modalHeader}>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>
+                  Choose Theme (15)
                 </Text>
-                <View style={styles.presetGrid}>
-                  {items.map((preset) => {
-                    const selected = theme.presetId === preset.id;
-                    const modeTokens = theme.isDark ? preset.dark : preset.light;
-                    return (
-                      <Pressable
-                        key={preset.id}
-                        accessibilityLabel={`Select ${preset.name} theme`}
-                        style={[
-                          styles.presetCard,
-                          {
-                            backgroundColor: modeTokens.card,
-                            borderColor: selected ? preset.primary : modeTokens.border,
-                            borderWidth: selected ? 2 : 1,
-                          },
-                        ]}
-                        onPress={() => handlePresetSelect(preset.id)}
-                      >
-                        <View style={styles.swatchRow}>
-                          <View style={[styles.swatchDot, { backgroundColor: preset.primary }]} />
-                          <View style={[styles.swatchDot, { backgroundColor: modeTokens.background, borderWidth: 1, borderColor: modeTokens.border }]} />
-                          <View style={[styles.swatchDot, { backgroundColor: modeTokens.income }]} />
-                          <View style={[styles.swatchDot, { backgroundColor: modeTokens.expense }]} />
-                        </View>
-                        <Text
-                          numberOfLines={1}
-                          style={[styles.presetName, { color: modeTokens.textPrimary }]}
-                        >
-                          {preset.number}. {preset.name}
-                        </Text>
-                        <Text
-                          numberOfLines={1}
-                          style={[styles.presetSub, { color: modeTokens.textSecondary }]}
-                        >
-                          {selected ? 'Active' : preset.primary}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                <Pressable
+                  accessibilityLabel="Close theme selector"
+                  onPress={() => setThemeModalOpen(false)}
+                  style={{ padding: 4 }}
+                >
+                  <Ionicons name="close" size={22} color={colors.textSecondary} />
+                </Pressable>
               </View>
-            );
-          })}
-        </View>
+              <ScrollView style={styles.modalList} showsVerticalScrollIndicator={false}>
+                {THEME_CATEGORIES.map((category) => {
+                  const items = THEME_PRESETS.filter((p) => p.category === category.id);
+                  return (
+                    <View key={category.id} style={styles.modalCatBlock}>
+                      <Text style={[styles.presetCatTitle, { color: colors.textMuted }]}>
+                        {category.title}
+                      </Text>
+                      {items.map((preset) => {
+                        const selected = theme.presetId === preset.id;
+                        const modeTokens = theme.isDark ? preset.dark : preset.light;
+                        return (
+                          <Pressable
+                            key={preset.id}
+                            accessibilityLabel={`Select ${preset.name} theme`}
+                            style={[
+                              styles.modalOption,
+                              {
+                                backgroundColor: selected ? modeTokens.card : 'transparent',
+                                borderColor: selected ? preset.primary : colors.border,
+                              },
+                            ]}
+                            onPress={() => {
+                              setThemeModalOpen(false);
+                              void handlePresetSelect(preset.id);
+                            }}
+                          >
+                            <View style={styles.swatchRow}>
+                              <View style={[styles.swatchDot, { backgroundColor: preset.primary }]} />
+                              <View
+                                style={[
+                                  styles.swatchDot,
+                                  {
+                                    backgroundColor: modeTokens.background,
+                                    borderWidth: 1,
+                                    borderColor: modeTokens.border,
+                                  },
+                                ]}
+                              />
+                              <View style={[styles.swatchDot, { backgroundColor: modeTokens.income }]} />
+                              <View style={[styles.swatchDot, { backgroundColor: modeTokens.expense }]} />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Text
+                                numberOfLines={1}
+                                style={[styles.modalOptionTitle, { color: colors.text }]}
+                              >
+                                {preset.number}. {preset.name}
+                              </Text>
+                              <Text
+                                numberOfLines={1}
+                                style={[styles.modalOptionSub, { color: colors.textMuted }]}
+                              >
+                                {preset.description}
+                              </Text>
+                            </View>
+                            {selected ? (
+                              <Ionicons name="checkmark-circle" size={20} color={preset.primary} />
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            </Pressable>
+          </Pressable>
+        </Modal>
       </View>
 
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Profile Photo</Text>
@@ -795,7 +879,10 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { padding: spacing.lg },
+  content: {
+    padding: spacing.lg,
+    ...pageContentLayout,
+  },
   sectionTitle: { fontSize: 14, fontWeight: '700', marginTop: 6, marginBottom: 8 },
   card: {
     borderRadius: radii.lg,
@@ -816,20 +903,54 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   themeChipText: { fontSize: 12, fontWeight: '700' },
-  presetSections: { marginTop: 14, gap: 12 },
-  presetCatBlock: { gap: 6 },
-  presetCatTitle: { fontSize: 12, fontWeight: '800', letterSpacing: 0.2 },
-  presetGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  presetCard: {
-    width: '48.5%',
+  selectBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
     borderRadius: radii.md,
-    padding: 10,
-    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
   },
+  selectText: { flex: 1, fontSize: 14, fontWeight: '700' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  modalSheet: {
+    width: '100%',
+    maxWidth: 460,
+    maxHeight: '82%',
+    borderRadius: radii.xl,
+    borderWidth: 1,
+    padding: spacing.lg,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  modalTitle: { fontSize: 17, fontWeight: '800' },
+  modalList: { flexGrow: 0 },
+  modalCatBlock: { marginBottom: 12, gap: 6 },
+  presetCatTitle: { fontSize: 11, fontWeight: '800', letterSpacing: 0.4, textTransform: 'uppercase' },
+  modalOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: radii.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  modalOptionTitle: { fontSize: 13, fontWeight: '700' },
+  modalOptionSub: { fontSize: 11, marginTop: 1 },
   swatchRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   swatchDot: { width: 12, height: 12, borderRadius: 6 },
-  presetName: { fontSize: 12, fontWeight: '700' },
-  presetSub: { fontSize: 10, fontWeight: '600' },
   avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   avatarImg: { width: 64, height: 64, borderRadius: radii.pill },
   avatarPlaceholder: {

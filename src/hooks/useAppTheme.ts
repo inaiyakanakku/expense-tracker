@@ -32,23 +32,54 @@ export interface AppThemeState {
   };
 }
 
+function relativeLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return 0;
+  const rgb = [0, 2, 4].map((i) => {
+    const v = Number.parseInt(clean.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+export function getContrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/**
+ * Returns `#FFFFFF` or `#0F172A`, whichever achieves higher WCAG contrast on `bgHex`.
+ */
+export function getAccessibleTextOnColor(bgHex: string): string {
+  const onWhite = getContrastRatio('#FFFFFF', bgHex);
+  const onDark = getContrastRatio('#0F172A', bgHex);
+  return onWhite >= onDark ? '#FFFFFF' : '#0F172A';
+}
+
 export function buildThemeColorsFromSemantic(
   semantic: SemanticThemeColors,
   isDark: boolean
 ): ThemeColors {
   const base = isDark ? darkColors : lightColors;
+  const onPrimary = getAccessibleTextOnColor(semantic.primary);
   return {
     ...base,
     bg: semantic.background,
     surface: semantic.surface,
     surfaceMuted: semantic.card,
     surfaceTint: isDark ? semantic.card : semantic.background,
-    heroBg: isDark ? semantic.surface : '#0F172A',
-    heroSurface: isDark ? semantic.card : '#1E293B',
+    // Crisp high-contrast hero card surface across all 15 themes (light & dark)
+    heroBg: isDark ? semantic.card : semantic.surface,
+    heroSurface: isDark ? semantic.surface : semantic.card,
     heroBorder: semantic.border,
     text: semantic.textPrimary,
     textSecondary: semantic.textSecondary,
     textMuted: semantic.textSecondary,
+    textOnDark: onPrimary,
+    textOnDarkMuted: semantic.textSecondary,
     accent: semantic.primary,
     accentStrong: semantic.primary,
     accentSoft: isDark ? `${semantic.primary}29` : `${semantic.primary}1F`,

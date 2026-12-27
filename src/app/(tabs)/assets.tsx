@@ -13,7 +13,7 @@ import { getAssetTypeIcon } from '../../constants/uiIcons';
 import { getAssetsWithOwnershipStats } from '../../db/repositories/assetRepo';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
-import { colors, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
+import { colors, pageContentLayout, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
 import { getLocalDatePlusDays, getLocalDateStr } from '../../utils/dates';
 import { formatInr } from '../../utils/money';
 
@@ -56,7 +56,7 @@ function getWarrantyStatus(warrantyExpiresOn: string | null): {
 export default function AssetsHubScreen() {
   const router = useRouter();
   useCurrency();
-  const { colors: themeColors } = useAppTheme();
+  const { colors: themeColors, elevation } = useAppTheme();
   const [assets, setAssets] = useState<AssetSummaryRow[]>([]);
   const [activeFilter, setActiveFilter] = useState<AssetFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
@@ -134,7 +134,11 @@ export default function AssetsHubScreen() {
                 </Text>
               </View>
               <Pressable
-                style={({ pressed }) => [styles.addBtn, pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.addBtn,
+                  { backgroundColor: themeColors.accent },
+                  pressed && styles.pressed,
+                ]}
                 onPress={() => router.push('/asset/new')}
               >
                 <Text style={styles.addBtnText}>+ Add Asset</Text>
@@ -142,20 +146,44 @@ export default function AssetsHubScreen() {
             </View>
 
             {assets.length > 0 ? (
-              <View style={[styles.summaryStrip, shadows.card]}>
+              <View
+                style={[
+                  styles.summaryStrip,
+                  elevation.card,
+                  {
+                    backgroundColor: themeColors.heroBg,
+                    borderWidth: 1,
+                    borderColor: themeColors.border,
+                    borderTopWidth: 4,
+                    borderTopColor: themeColors.accent,
+                  },
+                ]}
+              >
                 <View style={styles.summaryCell}>
-                  <Text style={styles.summaryLabel}>Tracked</Text>
-                  <Text style={styles.summaryVal}>{assets.length}</Text>
+                  <Text style={[styles.summaryLabel, { color: themeColors.textSecondary }]}>
+                    Tracked
+                  </Text>
+                  <Text style={[styles.summaryVal, { color: themeColors.text }]}>
+                    {assets.length}
+                  </Text>
                 </View>
-                <View style={styles.summaryDivider} />
+                <View style={[styles.summaryDivider, { backgroundColor: themeColors.border }]} />
                 <View style={styles.summaryCell}>
-                  <Text style={styles.summaryLabel}>Running Spend</Text>
-                  <Text style={styles.summaryVal}>{formatInr(portfolioTotals.running)}</Text>
+                  <Text style={[styles.summaryLabel, { color: themeColors.textSecondary }]}>
+                    Running Spend
+                  </Text>
+                  <Text style={[styles.summaryVal, { color: themeColors.text }]}>
+                    {formatInr(portfolioTotals.running)}
+                  </Text>
                 </View>
-                <View style={styles.summaryDivider} />
+                <View style={[styles.summaryDivider, { backgroundColor: themeColors.border }]} />
                 <View style={styles.summaryCell}>
-                  <Text style={styles.summaryLabel}>Portfolio TCO</Text>
-                  <Text style={styles.summaryVal}>{formatInr(portfolioTotals.totalCost)}</Text>
+                  <Text style={[styles.summaryLabel, { color: themeColors.textSecondary }]}>
+                    Portfolio TCO
+                  </Text>
+                  <Text style={[styles.summaryVal, { color: themeColors.text }]}>
+                    {formatInr(portfolioTotals.totalCost)}
+                  </Text>
                 </View>
               </View>
             ) : null}
@@ -167,13 +195,21 @@ export default function AssetsHubScreen() {
                   return (
                     <Pressable
                       key={f.key}
-                      style={[styles.filterChip, selected && styles.filterChipActive]}
+                      style={[
+                        styles.filterChip,
+                        {
+                          backgroundColor: selected ? themeColors.accent : themeColors.surface,
+                          borderColor: selected ? themeColors.accent : themeColors.border,
+                        },
+                      ]}
                       onPress={() => setActiveFilter(f.key)}
                     >
                       <Text
                         style={[
                           styles.filterChipText,
-                          selected && styles.filterChipTextActive,
+                          {
+                            color: selected ? themeColors.textOnDark : themeColors.textSecondary,
+                          },
                         ]}
                       >
                         {f.label}
@@ -186,20 +222,43 @@ export default function AssetsHubScreen() {
           </View>
         }
         ListEmptyComponent={
-          <View style={[styles.emptyCard, shadows.card]}>
-            <View style={styles.emptyIconCircle}>
-              <Ionicons name="car-sport-outline" size={28} color={colors.accentStrong} />
+          <View
+            style={[
+              styles.emptyCard,
+              elevation.card,
+              {
+                backgroundColor: themeColors.surface,
+                borderColor: themeColors.border,
+                borderWidth: 1,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.emptyIconCircle,
+                { backgroundColor: themeColors.accentSoft },
+              ]}
+            >
+              <Ionicons name="car-sport-outline" size={28} color={themeColors.accent} />
             </View>
-            <Text style={styles.emptyTitle}>No assets tracked yet</Text>
-            <Text style={styles.emptyBody}>
+            <Text style={[styles.emptyTitle, { color: themeColors.text }]}>
+              No assets tracked yet
+            </Text>
+            <Text style={[styles.emptyBody, { color: themeColors.textSecondary }]}>
               Add a scooter, car, split AC, RO purifier, or inverter using a preset template to
               auto-schedule service reminders.
             </Text>
             <Pressable
-              style={({ pressed }) => [styles.primaryCta, pressed && styles.pressed]}
+              style={({ pressed }) => [
+                styles.primaryCta,
+                { backgroundColor: themeColors.accent },
+                pressed && styles.pressed,
+              ]}
               onPress={() => router.push('/asset/new')}
             >
-              <Text style={styles.primaryCtaText}>Add Your First Asset</Text>
+              <Text style={[styles.primaryCtaText, { color: themeColors.textOnDark }]}>
+                Add Your First Asset
+              </Text>
             </Pressable>
           </View>
         }
@@ -283,7 +342,7 @@ export default function AssetsHubScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
-  listContent: { padding: spacing.lg, paddingBottom: 40 },
+  listContent: { padding: spacing.lg, paddingBottom: 40, ...pageContentLayout },
   pressed: { opacity: 0.85 },
   headerRow: {
     flexDirection: 'row',
