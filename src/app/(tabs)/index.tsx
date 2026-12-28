@@ -320,109 +320,92 @@ export default function HomeDashboardScreen() {
               ) : null}
             </View>
 
-            <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionTitle, { color: themeColors.text }]}>Due Soon</Text>
-              <Pressable onPress={() => router.push('/(tabs)/assets')}>
-                <Text style={[styles.linkText, { color: themeColors.accent }]}>All Assets</Text>
-              </Pressable>
-            </View>
+            {dueSoon.length > 0 ? (
+              <>
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={[styles.sectionTitle, { color: themeColors.text }]}>Due Soon</Text>
+                  <Pressable onPress={() => router.push('/(tabs)/assets')}>
+                    <Text style={[styles.linkText, { color: themeColors.accent }]}>All Assets</Text>
+                  </Pressable>
+                </View>
 
-            {dueSoon.length === 0 ? (
-              <View
-                style={[
-                  styles.emptyDueCard,
-                  {
-                    backgroundColor: themeColors.surface,
-                    borderColor: themeColors.border,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="checkmark-circle-outline"
-                  size={18}
-                  color={themeColors.accent}
-                />
-                <Text style={[styles.emptyDueText, { color: themeColors.textSecondary }]}>
-                  No maintenance or renewals due within the next 21 days.
-                </Text>
-              </View>
-            ) : (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.dueStrip}
-              >
-                {dueSoon.map((item) => {
-                  const kmLeft =
-                    item.next_due_km != null && item.current_odometer_km != null
-                      ? item.next_due_km - item.current_odometer_km
-                      : null;
-                  const dueStatus = getDueStatus(item.next_due_date);
-                  const isUrgent =
-                    dueStatus?.kind === 'overdue' || dueStatus?.kind === 'due_today';
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.dueStrip}
+                >
+                  {dueSoon.map((item) => {
+                    const kmLeft =
+                      item.next_due_km != null && item.current_odometer_km != null
+                        ? item.next_due_km - item.current_odometer_km
+                        : null;
+                    const dueStatus = getDueStatus(item.next_due_date);
+                    const isUrgent =
+                      dueStatus?.kind === 'overdue' || dueStatus?.kind === 'due_today';
 
-                  return (
-                    <Pressable
-                      key={item.schedule_id}
-                      style={({ pressed }) => [
-                        styles.dueCard,
-                        shadows.card,
-                        pressed && styles.pressed,
-                      ]}
-                      onPress={() =>
-                        router.push({
-                          pathname: '/expense/add',
-                          params: {
-                            preselectedAssetId: item.asset_id,
-                            preselectedScheduleId: item.schedule_id,
-                          },
-                        })
-                      }
-                    >
-                      <View style={styles.dueHeaderRow}>
-                        <View style={styles.dueIconBadge}>
-                          <Ionicons
-                            name={getAssetTypeIcon(item.asset_type)}
-                            size={14}
-                            color={colors.accentStrong}
-                          />
-                        </View>
-                        <Text style={styles.dueAssetName} numberOfLines={1}>
-                          {item.asset_name}
-                        </Text>
-                      </View>
-                      <Text style={styles.dueScheduleTitle} numberOfLines={2}>
-                        {item.title}
-                      </Text>
-                      {dueStatus ? (
-                        <View
-                          style={[
-                            styles.dueStatusPill,
-                            isUrgent ? styles.dueStatusUrgent : styles.dueStatusSoon,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.dueStatusText,
-                              isUrgent
-                                ? styles.dueStatusTextUrgent
-                                : styles.dueStatusTextSoon,
-                            ]}
-                          >
-                            {dueStatus.label}
+                    return (
+                      <Pressable
+                        key={item.schedule_id}
+                        style={({ pressed }) => [
+                          styles.dueCard,
+                          shadows.card,
+                          pressed && styles.pressed,
+                        ]}
+                        onPress={() =>
+                          router.push({
+                            pathname: '/expense/add',
+                            params: {
+                              preselectedAssetId: item.asset_id,
+                              preselectedScheduleId: item.schedule_id,
+                            },
+                          })
+                        }
+                      >
+                        <View style={styles.dueHeaderRow}>
+                          <View style={styles.dueIconBadge}>
+                            <Ionicons
+                              name={getAssetTypeIcon(item.asset_type)}
+                              size={14}
+                              color={colors.accentStrong}
+                            />
+                          </View>
+                          <Text style={styles.dueAssetName} numberOfLines={1}>
+                            {item.asset_name}
                           </Text>
                         </View>
-                      ) : null}
-                      <Text style={styles.dueMeta}>
-                        {item.next_due_date ? `Due ${item.next_due_date}` : 'Mileage trigger'}
-                        {kmLeft != null && kmLeft <= 500 ? ` · ${kmLeft} km left` : ''}
-                      </Text>
-                      <Text style={styles.dueCta}>Tap to Log Service →</Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            )}
+                        <Text style={styles.dueScheduleTitle} numberOfLines={2}>
+                          {item.title}
+                        </Text>
+                        {dueStatus ? (
+                          <View
+                            style={[
+                              styles.dueStatusPill,
+                              isUrgent ? styles.dueStatusUrgent : styles.dueStatusSoon,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.dueStatusText,
+                                isUrgent
+                                  ? styles.dueStatusTextUrgent
+                                  : styles.dueStatusTextSoon,
+                              ]}
+                            >
+                              {dueStatus.label}
+                            </Text>
+                          </View>
+                        ) : null}
+                        <Text style={styles.dueMeta}>
+                          {item.next_due_date ? `Due ${item.next_due_date}` : 'Mileage trigger'}
+                          {kmLeft != null && kmLeft <= 500 ? ` · ${kmLeft} km left` : ''}
+                        </Text>
+                        <Text style={styles.dueCta}>Tap to Log Service →</Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </>
+            ) : null}
 
             <Text style={[styles.sectionTitle, styles.recentHeading, { color: themeColors.text }]}>
               {filterMode === 'all' ? 'Recent Expenses' : 'Recent Asset & Service Expenses'}

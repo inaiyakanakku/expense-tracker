@@ -125,6 +125,7 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="assets"
         options={{
+          href: null,
           title: 'Assets',
           headerTitle: () => <BrandHeaderTitle title="Assets" />,
           tabBarLabel: 'Assets',
