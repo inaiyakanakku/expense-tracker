@@ -32,6 +32,7 @@ import { SyncEntityType } from '../db/syncOutbox';
 import { ThemeMode, getAppThemeMode, normalizeThemeMode, setAppThemeMode } from '../theme/tokens';
 import { getActiveCurrencyCode, setActiveCurrencyCode } from '../utils/money';
 import { syncPendingReceiptMetadata } from './receiptSync';
+import { registerPhoneInIndex } from './phoneAuth';
 import {
   getFirebaseAuth,
   getFirestoreDb,
@@ -1147,6 +1148,9 @@ export async function updateUserProfile(updates: {
       },
       { merge: true }
     );
+    if (nextProfile.mobile) {
+      await registerPhoneInIndex(nextProfile.mobile).catch(() => {});
+    }
   }
 
   await emitSyncStatus();
@@ -1199,6 +1203,7 @@ export async function signUpWithProfile(input: SignUpInput): Promise<User> {
   });
 
   await syncNow('sign_up');
+  await registerPhoneInIndex(trimmedMobile).catch(() => {});
   return cred.user;
 }
 
@@ -1224,6 +1229,9 @@ export async function signUpWithEmail(
     authProvider: 'password',
   });
   await syncNow('sign_up');
+  if (profile?.mobile) {
+    await registerPhoneInIndex(profile.mobile).catch(() => {});
+  }
   return cred.user;
 }
 
@@ -1279,6 +1287,9 @@ export async function signInWithGoogle(options?: {
   });
 
   await syncNow('google_sign_in');
+  if (options?.mobile) {
+    await registerPhoneInIndex(options.mobile).catch(() => {});
+  }
   const profile = await readLocalProfile(db, user);
   return { user, profile };
 }

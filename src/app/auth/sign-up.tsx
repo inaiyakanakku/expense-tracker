@@ -183,39 +183,65 @@ export default function SignUpScreen() {
           </View>
         ) : null}
 
-        <View style={styles.card}>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+          ]}
+        >
           <FormErrorBanner message={formError} />
-          <Text style={styles.label}>Full Name</Text>
+          <Text style={[styles.label, { color: themeColors.textSecondary }]}>Full Name</Text>
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderColor: themeColors.borderStrong,
+                color: themeColors.text,
+              },
+            ]}
             value={name}
             onChangeText={setName}
             placeholder="e.g., Aarav Sharma"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={themeColors.textMuted}
             autoCapitalize="words"
             textContentType="name"
             editable={busyMode === null}
           />
 
-          <Text style={styles.label}>Mobile Number</Text>
+          <Text style={[styles.label, { color: themeColors.textSecondary }]}>Mobile Number</Text>
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderColor: themeColors.borderStrong,
+                color: themeColors.text,
+              },
+            ]}
             value={mobile}
             onChangeText={setMobile}
             placeholder="e.g., +91 98765 43210"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={themeColors.textMuted}
             keyboardType="phone-pad"
             textContentType="telephoneNumber"
             editable={busyMode === null}
           />
 
-          <Text style={styles.label}>Email</Text>
+          <Text style={[styles.label, { color: themeColors.textSecondary }]}>Email</Text>
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderColor: themeColors.borderStrong,
+                color: themeColors.text,
+              },
+            ]}
             value={email}
             onChangeText={setEmail}
             placeholder="you@example.com"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={themeColors.textMuted}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="email-address"
@@ -223,14 +249,22 @@ export default function SignUpScreen() {
             editable={busyMode === null}
           />
 
-          <Text style={styles.label}>Password</Text>
-          <View style={styles.passwordWrap}>
+          <Text style={[styles.label, { color: themeColors.textSecondary }]}>Password</Text>
+          <View
+            style={[
+              styles.passwordWrap,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderColor: themeColors.borderStrong,
+              },
+            ]}
+          >
             <TextInput
-              style={styles.passwordInput}
+              style={[styles.passwordInput, { color: themeColors.text }]}
               value={password}
               onChangeText={setPassword}
               placeholder="Minimum 6 characters"
-              placeholderTextColor="#94A3B8"
+              placeholderTextColor={themeColors.textMuted}
               secureTextEntry={!showPassword}
               textContentType="newPassword"
               editable={busyMode === null}
@@ -239,25 +273,42 @@ export default function SignUpScreen() {
               style={styles.togglePassBtn}
               onPress={() => setShowPassword((prev) => !prev)}
             >
-              <Text style={styles.togglePassText}>{showPassword ? 'Hide' : 'Show'}</Text>
+              <Text style={[styles.togglePassText, { color: themeColors.accentStrong }]}>
+                {showPassword ? 'Hide' : 'Show'}
+              </Text>
             </Pressable>
           </View>
 
-          <Text style={styles.label}>Preferred Currency</Text>
+          <Text style={[styles.label, { color: themeColors.textSecondary }]}>
+            Preferred Currency
+          </Text>
           <View style={styles.currencyWrap}>
             {SUPPORTED_CURRENCIES.map((item) => {
               const selected = currency === item.code;
               return (
                 <Pressable
                   key={item.code}
-                  style={[styles.currencyChip, selected && styles.currencyChipActive]}
+                  style={[
+                    styles.currencyChip,
+                    {
+                      backgroundColor: selected
+                        ? themeColors.accent
+                        : themeColors.surfaceMuted,
+                      borderColor: selected
+                        ? themeColors.accent
+                        : themeColors.borderStrong,
+                    },
+                  ]}
                   disabled={busyMode !== null}
                   onPress={() => setCurrency(item.code)}
                 >
                   <Text
                     style={[
                       styles.currencyChipText,
-                      selected && styles.currencyChipTextActive,
+                      {
+                        color: selected ? themeColors.textOnDark : themeColors.text,
+                        fontWeight: selected ? '700' : '600',
+                      },
                     ]}
                   >
                     {item.code} ({item.symbol.trim()})
@@ -270,32 +321,37 @@ export default function SignUpScreen() {
           <Pressable
             style={[
               styles.primaryBtn,
+              { backgroundColor: themeColors.accent },
               (busyMode !== null || !firebaseReady) && styles.btnDisabled,
             ]}
             disabled={busyMode !== null || !firebaseReady}
             onPress={handleSignUp}
           >
-            <Text style={styles.primaryBtnText}>
+            <Text style={[styles.primaryBtnText, { color: themeColors.textOnDark }]}>
               {busyMode === 'email' ? 'Creating Account...' : 'Create Account'}
             </Text>
           </Pressable>
 
           <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>or</Text>
-            <View style={styles.dividerLine} />
+            <View style={[styles.dividerLine, { backgroundColor: themeColors.border }]} />
+            <Text style={[styles.dividerText, { color: themeColors.textMuted }]}>or</Text>
+            <View style={[styles.dividerLine, { backgroundColor: themeColors.border }]} />
           </View>
 
           <Pressable
             style={[
               styles.googleBtn,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderColor: themeColors.borderStrong,
+              },
               (busyMode !== null || !firebaseReady) && styles.btnDisabled,
             ]}
             disabled={busyMode !== null || !firebaseReady}
             onPress={handleGoogleSignUp}
           >
             <Text style={styles.googleBadge}>G</Text>
-            <Text style={styles.googleBtnText}>
+            <Text style={[styles.googleBtnText, { color: themeColors.text }]}>
               {busyMode === 'google' ? 'Connecting Google...' : 'Sign Up with Google'}
             </Text>
           </Pressable>
@@ -306,7 +362,9 @@ export default function SignUpScreen() {
           disabled={busyMode !== null}
           onPress={() => router.replace('/auth/sign-in')}
         >
-          <Text style={styles.footerLinkText}>Already have an account? Sign In</Text>
+          <Text style={[styles.footerLinkText, { color: themeColors.accentStrong }]}>
+            Already have an account? Sign In
+          </Text>
         </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>

@@ -184,6 +184,15 @@ rules_version = '2';
 //     - memberUids: list<string> (required, 1-50 items, includes ownerUid)
 //     - updatedAt: string (required, ISO 8601 timestamp)
 //
+// Collection: /phoneIndex/{phoneHash}
+// Document ID: phoneHash (64-char lowercase hex SHA-256 hash, ^[a-f0-9]{64}$)
+//   Minimal, PII-free existence index for checking whether a phone number is
+//   registered before sending an SMS OTP. Intentionally omits ownerUid so
+//   unauthenticated exact-key lookups never expose user IDs or PII.
+//   Fields:
+//     - exists: bool (required, must be true)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -595,6 +604,20 @@ service cloud.firestore {
         );
     }
 
+    function isValidPhoneHash(phoneHash) {
+      return phoneHash is string &&
+        phoneHash.size() == 64 &&
+        phoneHash.matches("^[a-f0-9]{64}$");
+    }
+
+    function isValidPhoneIndexEntry(data) {
+      return hasOnlyAllowedFields(data, ['exists', 'updatedAt']) &&
+        hasRequiredFields(data, ['exists', 'updatedAt']) &&
+        data.exists is bool &&
+        data.exists == true &&
+        isIsoTimestamp(data.updatedAt);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -765,6 +788,20 @@ service cloud.firestore {
         (isHouseholdOwnerUpdate() || isValidHouseholdJoin());
       allow delete: if isAuthenticated() &&
         request.auth.uid == resource.data.ownerUid;
+    }
+
+    match /phoneIndex/{phoneHash} {
+      // Exact lookup by SHA-256 phone hash only (pre-OTP registration check).
+      // Intentionally stores no PII or ownerUid; list is denied to prevent enumeration.
+      allow get: if isValidPhoneHash(phoneHash);
+      allow list: if false;
+      allow create: if isAuthenticated() &&
+        isValidPhoneHash(phoneHash) &&
+        isValidPhoneIndexEntry(request.resource.data);
+      allow update: if isAuthenticated() &&
+        isValidPhoneHash(phoneHash) &&
+        isValidPhoneIndexEntry(request.resource.data);
+      allow delete: if false;
     }
 
     // Default deny everything else

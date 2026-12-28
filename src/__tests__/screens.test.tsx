@@ -55,6 +55,27 @@ jest.mock('../db/repositories/expenseRepo', () => ({
   getFuelExpensesForAsset: jest.fn().mockResolvedValue([]),
 }));
 
+jest.mock('../db/repositories/receivableRepo', () => ({
+  getReceivableSummary: jest.fn().mockResolvedValue({
+    openCount: 0,
+    totalPendingMinor: 0,
+    totalCollectedMinor: 0,
+    monthlyCardEmiMinor: 0,
+  }),
+}));
+
+jest.mock('../db/repositories/splitRepo', () => ({
+  listSplitsSummary: jest.fn().mockResolvedValue([]),
+}));
+
+jest.mock('../db/repositories/incomeRepo', () => ({
+  getMonthlyIncomeTotal: jest.fn().mockResolvedValue(0),
+}));
+
+jest.mock('../db/repositories/recurringRepo', () => ({
+  getMonthlyFixedCommitmentTotal: jest.fn().mockResolvedValue(0),
+}));
+
 jest.mock('../services/budgetService', () => ({
   getMonthlyBudgetMinor: jest.fn().mockResolvedValue(null),
   evaluateBudgetStatus: jest.fn().mockReturnValue(null),
@@ -288,10 +309,7 @@ describe('Core screens UI integration', () => {
       expect(
         screen.getByText('Old Washing Machine — Repairs at 45% of Purchase Price')
       ).toBeTruthy();
-      expect(screen.getByText('Offline')).toBeTruthy();
-      expect(screen.getByText('Pending changes: 3')).toBeTruthy();
-      expect(screen.getByText('Signed in as Test User (user@example.com)')).toBeTruthy();
-      expect(screen.getByText('Mobile: +91 9876543210 · Bengaluru · Currency: INR')).toBeTruthy();
+      expect(screen.getByText('Cloud Sync, Data & Backup')).toBeTruthy();
     });
   });
 });

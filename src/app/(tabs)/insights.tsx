@@ -1,48 +1,28 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  Alert,
-  Image,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { CurrencyCode, SUPPORTED_CURRENCIES } from '../../constants/currencies';
-import { getAssetsWithOwnershipStats, getDueSoonSchedules } from '../../db/repositories/assetRepo';
-import { CategorySpendRow, getMonthlyCategorySpend } from '../../db/repositories/expenseRepo';
 import {
-  RecurringBillRow,
-  createRecurringBill,
-  deleteRecurringBill,
-  listRecurringBills,
-  markRecurringBillPaid,
-} from '../../db/repositories/recurringRepo';
+  getAssetsWithOwnershipStats,
+  getDueSoonSchedules,
+  getMonthlySpendSummary,
+} from '../../db/repositories/assetRepo';
+import { CategorySpendRow, getMonthlyCategorySpend } from '../../db/repositories/expenseRepo';
+import { getMonthlyIncomeTotal } from '../../db/repositories/incomeRepo';
+import { ReceivableSummary, getReceivableSummary } from '../../db/repositories/receivableRepo';
+import { getMonthlyFixedCommitmentTotal } from '../../db/repositories/recurringRepo';
+import { SplitListSummaryItem, listSplitsSummary } from '../../db/repositories/splitRepo';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
-import {
-  exportExpensesCsv,
-  exportFullBackupJson,
-  pickAndRestoreBackupJson,
-} from '../../services/exportService';
-import {
-  HouseholdInfo,
-  subscribeHouseholdInfo,
-} from '../../services/householdService';
-import {
-  SyncStatus,
-  signInWithGoogle,
-  signOutFirebase,
-  subscribeSyncStatus,
-  syncNow,
-  updateUserProfile,
-} from '../../services/syncService';
+import { evaluateBudgetStatus, getMonthlyBudgetMinor } from '../../services/budgetService';
 import { colors, pageContentLayout, radii, shadows, spacing, tabularNums } from '../../theme/tokens';
-import { formatAuthError } from '../../utils/authErrors';
 import {
   getDueStatus,
   getLocalDatePlusDays,
@@ -50,13 +30,31 @@ import {
   getLocalYearMonth,
   shiftYearMonth,
 } from '../../utils/dates';
-import { formatMoney, parseAmountToMinor } from '../../utils/money';
+import { formatMoney } from '../../utils/money';
+
+const EMPTY_REC_SUMMARY: ReceivableSummary = {
+  openCount: 0,
+  totalPendingMinor: 0,
+  totalCollectedMinor: 0,
+  monthlyCardEmiMinor: 0,
+};
 
 export default function InsightsScreen() {
   const router = useRouter();
-  const currency = useCurrency();
-  const { colors: themeColors } = useAppTheme();
+  useCurrency();
+  const { colors: themeColors, elevation } = useAppTheme();
   const [yearMonth, setYearMonth] = useState(() => getLocalYearMonth());
+
+  const [incomeMinor, setIncomeMinor] = useState(0);
+  const [spendSummary, setSpendSummary] = useState({
+    total_minor: 0,
+    asset_minor: 0,
+    general_minor: 0,
+  });
+  const [fixedMonthlyMinor, setFixedMonthlyMinor] = useState(0);
+  const [monthlyBudgetMinor, setMonthlyBudgetMinor] = useState<number | null>(null);
+  const [recSummary, setRecSummary] = useState<ReceivableSummary>(EMPTY_REC_SUMMARY);
+  const [splits, setSplits] = useState<SplitListSummaryItem[]>([]);
 
   const [categoryRows, setCategoryRows] = useState<CategorySpendRow[]>([]);
   const [repairWatch, setRepairWatch] = useState<
@@ -66,65 +64,44 @@ export default function InsightsScreen() {
     { schedule_id: string; asset_id: string; asset_name: string; title: string; next_due_date: string | null }[]
   >([]);
   const [refreshing, setRefreshing] = useState(false);
-  const [busyAction, setBusyAction] = useState<
-    'json' | 'csv' | 'restore' | 'sync' | 'auth' | 'profile' | null
-  >(null);
-
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>({
-    configured: false,
-    googleConfigured: false,
-    isOnline: true,
-    isSyncing: false,
-    uid: null,
-    email: null,
-    displayName: null,
-    mobile: null,
-    city: null,
-    photoUrl: null,
-    currency: currency.code,
-    theme: 'system',
-    pendingCount: 0,
-    lastSyncedAt: null,
-    lastError: null,
-  });
-  const [editingProfile, setEditingProfile] = useState(false);
-  const [profileName, setProfileName] = useState('');
-  const [profileMobile, setProfileMobile] = useState('');
-  const [profileCurrency, setProfileCurrency] = useState<CurrencyCode>(currency.code);
-  const [household, setHousehold] = useState<HouseholdInfo | null>(null);
-  const [recurringBills, setRecurringBills] = useState<RecurringBillRow[]>([]);
-  const [showAddBill, setShowAddBill] = useState(false);
-  const [billTitle, setBillTitle] = useState('');
-  const [billAmount, setBillAmount] = useState('');
-  const [billDueDate, setBillDueDate] = useState(() => getLocalDateStr());
-  const [billInterval, setBillInterval] = useState('1');
-
-  useEffect(() => {
-    return subscribeHouseholdInfo(setHousehold);
-  }, []);
-
-  useEffect(() => {
-    return subscribeSyncStatus((status) => {
-      setSyncStatus(status);
-      setProfileName((prev) => (editingProfile ? prev : status.displayName ?? ''));
-      setProfileMobile((prev) => (editingProfile ? prev : status.mobile ?? ''));
-      setProfileCurrency((prev) => (editingProfile ? prev : status.currency ?? currency.code));
-    });
-  }, [currency.code, editingProfile]);
 
   const loadInsights = useCallback(async () => {
     const todayStr = getLocalDateStr();
     const horizonDate = getLocalDatePlusDays(45);
 
-    const [catBreakdown, assetsStats, upcomingRows, billRows] = await Promise.all([
+    const [
+      incTotal,
+      spendRes,
+      fixedTotal,
+      budgetMinor,
+      rSummary,
+      splitRows,
+      catBreakdown,
+      assetsStats,
+      upcomingRows,
+    ] = await Promise.all([
+      getMonthlyIncomeTotal(yearMonth).catch(() => 0),
+      getMonthlySpendSummary(yearMonth).catch(() => ({
+        total_minor: 0,
+        asset_minor: 0,
+        general_minor: 0,
+      })),
+      getMonthlyFixedCommitmentTotal().catch(() => 0),
+      getMonthlyBudgetMinor().catch(() => null),
+      getReceivableSummary().catch(() => EMPTY_REC_SUMMARY),
+      listSplitsSummary().catch(() => []),
       getMonthlyCategorySpend(yearMonth),
       getAssetsWithOwnershipStats(),
       getDueSoonSchedules(horizonDate, 500, todayStr),
-      listRecurringBills().catch(() => [] as RecurringBillRow[]),
     ]);
 
+    setIncomeMinor(incTotal);
+    if (spendRes) setSpendSummary(spendRes);
+    setFixedMonthlyMinor(fixedTotal);
+    setMonthlyBudgetMinor(budgetMinor);
+    setRecSummary(rSummary);
+    setSplits(splitRows);
     setCategoryRows(catBreakdown);
-    setRecurringBills(billRows);
 
     const flagged = assetsStats
       .filter((a) => a.purchase_price_minor > 0 && a.repair_minor > 0)
@@ -154,171 +131,12 @@ export default function InsightsScreen() {
     }, [loadInsights])
   );
 
-  async function handleAddRecurringBill() {
-    const amountMinor = parseAmountToMinor(billAmount);
-    const intervalMonths = Number.parseInt(billInterval.trim() || '1', 10);
-    if (!billTitle.trim() || amountMinor == null || amountMinor <= 0) {
-      Alert.alert('Invalid bill', 'Enter a bill name and positive amount.');
-      return;
-    }
-    try {
-      await createRecurringBill({
-        title: billTitle,
-        amountMinor,
-        intervalMonths: Number.isInteger(intervalMonths) && intervalMonths > 0 ? intervalMonths : 1,
-        nextDueDate: billDueDate.trim(),
-      });
-      setBillTitle('');
-      setBillAmount('');
-      setShowAddBill(false);
-      await loadInsights();
-    } catch (err) {
-      Alert.alert('Failed to add bill', err instanceof Error ? err.message : 'Unable to save bill.');
-    }
-  }
-
-  async function handlePayRecurringBill(bill: RecurringBillRow) {
-    try {
-      const nextDue = await markRecurringBillPaid(bill, getLocalDateStr());
-      await loadInsights();
-      Alert.alert('Bill logged', `${bill.title} recorded as an expense. Next due: ${nextDue}`);
-    } catch (err) {
-      Alert.alert('Update failed', err instanceof Error ? err.message : 'Unable to log bill.');
-    }
-  }
-
-  async function handleDeleteRecurringBill(billId: string) {
-    try {
-      await deleteRecurringBill(billId);
-      await loadInsights();
-    } catch (err) {
-      Alert.alert('Delete failed', err instanceof Error ? err.message : 'Unable to delete bill.');
-    }
-  }
-
   async function onRefresh() {
     setRefreshing(true);
     try {
       await loadInsights();
     } finally {
       setRefreshing(false);
-    }
-  }
-
-  async function handleGoogleQuickSignIn() {
-    setBusyAction('auth');
-    try {
-      await signInWithGoogle();
-      await loadInsights();
-    } catch (err) {
-      const msg = formatAuthError(err, 'Unable to sign in with Google.');
-      if (!msg.toLowerCase().includes('cancelled')) {
-        Alert.alert('Google Sign-In failed', msg);
-      }
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleSaveProfile() {
-    setBusyAction('profile');
-    try {
-      await updateUserProfile({
-        name: profileName,
-        mobile: profileMobile,
-        currency: profileCurrency,
-      });
-      setEditingProfile(false);
-    } catch (err) {
-      Alert.alert(
-        'Profile update failed',
-        err instanceof Error ? err.message : 'Unable to save profile details.'
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleQuickCurrencyChange(code: CurrencyCode) {
-    setBusyAction('profile');
-    try {
-      await updateUserProfile({ currency: code });
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleSyncNow() {
-    setBusyAction('sync');
-    try {
-      const res = await syncNow('manual');
-      await loadInsights();
-      if (res.status === 'offline') {
-        Alert.alert('Offline', 'Changes stay queued locally and will sync when you are online.');
-      } else if (res.status === 'error') {
-        Alert.alert('Sync error', res.error ?? 'Unable to complete cloud sync.');
-      } else if (res.status === 'synced') {
-        Alert.alert('Sync complete', `Pushed ${res.pushed} and pulled ${res.pulled} records.`);
-      }
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleSignOut() {
-    setBusyAction('auth');
-    try {
-      await signOutFirebase();
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleExportJson() {
-    setBusyAction('json');
-    try {
-      await exportFullBackupJson();
-    } catch (err) {
-      Alert.alert(
-        'Backup export failed',
-        err instanceof Error ? err.message : 'Unable to export JSON backup.'
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleExportCsv() {
-    setBusyAction('csv');
-    try {
-      await exportExpensesCsv();
-    } catch (err) {
-      Alert.alert(
-        'CSV export failed',
-        err instanceof Error ? err.message : 'Unable to export CSV ledger.'
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleRestoreBackup() {
-    setBusyAction('restore');
-    try {
-      const summary = await pickAndRestoreBackupJson();
-      if (!summary) return;
-      await loadInsights();
-      Alert.alert(
-        'Backup restored',
-        `Imported ${summary.assets} assets, ${summary.schedules} schedules, and ${summary.expenses} expenses.`
-      );
-    } catch (err) {
-      Alert.alert(
-        'Restore failed',
-        err instanceof Error ? err.message : 'Unable to restore backup file.'
-      );
-    } finally {
-      setBusyAction(null);
     }
   }
 
@@ -331,11 +149,50 @@ export default function InsightsScreen() {
     () => categoryRows.reduce((sum, r) => sum + r.total_minor, 0),
     [categoryRows]
   );
+
+  // Cashflow & Balance metrics
+  const balanceMinor = incomeMinor - spendSummary.total_minor;
+  const maxCashflowBar = Math.max(1, incomeMinor, spendSummary.total_minor);
+  const incomeBarPct =
+    incomeMinor > 0 ? Math.max(4, Math.round((incomeMinor / maxCashflowBar) * 100)) : 0;
+  const spentBarPct =
+    spendSummary.total_minor > 0
+      ? Math.max(4, Math.round((spendSummary.total_minor / maxCashflowBar) * 100))
+      : 0;
+  const savingsRatePct =
+    incomeMinor > 0 ? Math.round((balanceMinor / incomeMinor) * 100) : null;
+  const budgetStatus = evaluateBudgetStatus(spendSummary.total_minor, monthlyBudgetMinor);
+
+  // Collections & Splits metrics
+  const splitPendingMinor = useMemo(
+    () => splits.reduce((acc, s) => acc + s.pendingMinor, 0),
+    [splits]
+  );
+  const splitCollectedMinor = useMemo(
+    () => splits.reduce((acc, s) => acc + s.collectedMinor, 0),
+    [splits]
+  );
+  const splitUnpaidCount = useMemo(
+    () => splits.reduce((acc, s) => acc + s.unpaidCount, 0),
+    [splits]
+  );
+  const totalPendingCollectMinor = splitPendingMinor + recSummary.totalPendingMinor;
+  const totalCollectedMinor = splitCollectedMinor + recSummary.totalCollectedMinor;
+  const totalReceivablePool = totalPendingCollectMinor + totalCollectedMinor;
+  const collectedPct =
+    totalReceivablePool > 0
+      ? Math.min(100, Math.round((totalCollectedMinor / totalReceivablePool) * 100))
+      : 0;
+
+  // Expense Mix (General vs Assets)
+  const generalSharePct =
+    spendSummary.total_minor > 0
+      ? Math.round((spendSummary.general_minor / spendSummary.total_minor) * 100)
+      : 0;
+  const assetSharePct =
+    spendSummary.total_minor > 0 ? Math.max(0, 100 - generalSharePct) : 0;
+
   const isCurrentMonth = yearMonth === getLocalYearMonth();
-  const userInitial = (syncStatus.displayName || syncStatus.email || 'U')
-    .trim()
-    .charAt(0)
-    .toUpperCase();
 
   return (
     <ScrollView
@@ -343,8 +200,410 @@ export default function InsightsScreen() {
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
-      <Text style={[styles.heading, { color: themeColors.text }]}>Insights & Reminders</Text>
+      {/* Header + Month Stepper */}
+      <View style={styles.headerRow}>
+        <Text style={[styles.heading, { color: themeColors.text }]}>Insights</Text>
+        <View style={styles.monthStepper}>
+          <Pressable
+            accessibilityLabel="Previous month"
+            style={[
+              styles.monthBtn,
+              { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+            ]}
+            onPress={() => setYearMonth((m) => shiftYearMonth(m, -1))}
+          >
+            <Ionicons name="chevron-back" size={15} color={themeColors.text} />
+          </Pressable>
+          <Text style={[styles.monthLabel, { color: themeColors.text }]}>{yearMonth}</Text>
+          <Pressable
+            accessibilityLabel="Next month"
+            disabled={isCurrentMonth}
+            style={[
+              styles.monthBtn,
+              { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+              isCurrentMonth && styles.monthBtnDisabled,
+            ]}
+            onPress={() => setYearMonth((m) => shiftYearMonth(m, 1))}
+          >
+            <Ionicons
+              name="chevron-forward"
+              size={15}
+              color={isCurrentMonth ? themeColors.textSubtle : themeColors.text}
+            />
+          </Pressable>
+        </View>
+      </View>
 
+      {/* Cashflow & Balance Hero Card */}
+      <View
+        style={[
+          styles.heroCard,
+          elevation.card,
+          {
+            backgroundColor: themeColors.heroBg,
+            borderColor: themeColors.border,
+            borderWidth: 1,
+            paddingTop: 0,
+            overflow: 'hidden',
+          },
+        ]}
+      >
+        <View
+          style={{
+            height: 4,
+            backgroundColor: themeColors.accent,
+            marginHorizontal: -spacing.lg,
+            marginBottom: spacing.md,
+          }}
+        />
+        <View style={styles.heroHeaderRow}>
+          <Text style={[styles.heroEyebrow, { color: themeColors.textSecondary }]}>
+            Balance Left With You
+          </Text>
+          {savingsRatePct != null ? (
+            <View
+              style={[
+                styles.ratePill,
+                {
+                  backgroundColor:
+                    balanceMinor >= 0 ? themeColors.accentSoft : colors.dangerBg,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.ratePillText,
+                  {
+                    color:
+                      balanceMinor >= 0 ? themeColors.accentStrong : colors.dangerText,
+                  },
+                ]}
+              >
+                {savingsRatePct >= 0 ? `${savingsRatePct}% saved` : `${Math.abs(savingsRatePct)}% over`}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        <Text
+          style={[
+            styles.heroBalance,
+            {
+              color: balanceMinor >= 0 ? themeColors.text : themeColors.dangerText,
+            },
+          ]}
+        >
+          {formatMoney(balanceMinor)}
+        </Text>
+
+        {/* Income vs Spent KPI grid */}
+        <View style={styles.kpiGrid}>
+          <View
+            style={[
+              styles.kpiCell,
+              {
+                backgroundColor: themeColors.heroSurface,
+                borderColor: themeColors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.kpiLabel, { color: themeColors.textSecondary }]}>Income</Text>
+            <Text style={[styles.kpiValue, { color: themeColors.successText }]}>
+              {formatMoney(incomeMinor)}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.kpiCell,
+              {
+                backgroundColor: themeColors.heroSurface,
+                borderColor: themeColors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.kpiLabel, { color: themeColors.textSecondary }]}>Spent</Text>
+            <Text style={[styles.kpiValue, { color: themeColors.dangerText }]}>
+              {formatMoney(spendSummary.total_minor)}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.kpiCell,
+              {
+                backgroundColor: themeColors.heroSurface,
+                borderColor: themeColors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.kpiLabel, { color: themeColors.textSecondary }]}>Fixed/mo</Text>
+            <Text style={[styles.kpiValue, { color: themeColors.text }]}>
+              {formatMoney(fixedMonthlyMinor)}
+            </Text>
+          </View>
+        </View>
+
+        {/* Visual Income vs Spent Chart */}
+        <View style={styles.chartBlock}>
+          <View style={styles.chartRow}>
+            <Text style={[styles.chartLabel, { color: themeColors.textSecondary }]}>In</Text>
+            <View style={[styles.chartTrack, { backgroundColor: themeColors.border }]}>
+              <View
+                style={[
+                  styles.chartFill,
+                  { width: `${incomeBarPct}%`, backgroundColor: themeColors.successText },
+                ]}
+              />
+            </View>
+            <Text style={[styles.chartAmt, { color: themeColors.text }]}>
+              {formatMoney(incomeMinor)}
+            </Text>
+          </View>
+          <View style={styles.chartRow}>
+            <Text style={[styles.chartLabel, { color: themeColors.textSecondary }]}>Out</Text>
+            <View style={[styles.chartTrack, { backgroundColor: themeColors.border }]}>
+              <View
+                style={[
+                  styles.chartFill,
+                  {
+                    width: `${spentBarPct}%`,
+                    backgroundColor:
+                      balanceMinor < 0 ? themeColors.dangerText : themeColors.accent,
+                  },
+                ]}
+              />
+            </View>
+            <Text style={[styles.chartAmt, { color: themeColors.text }]}>
+              {formatMoney(spendSummary.total_minor)}
+            </Text>
+          </View>
+        </View>
+
+        {budgetStatus ? (
+          <View style={[styles.budgetWrap, { borderTopColor: themeColors.border }]}>
+            <View style={styles.barHeader}>
+              <Text style={[styles.budgetText, { color: themeColors.textSecondary }]}>
+                Monthly Budget: {formatMoney(budgetStatus.budgetMinor)} ({budgetStatus.percentUsed}%)
+              </Text>
+              <Text
+                style={[
+                  styles.budgetText,
+                  {
+                    fontWeight: '700',
+                    color:
+                      budgetStatus.state === 'over'
+                        ? themeColors.dangerText
+                        : themeColors.successText,
+                  },
+                ]}
+              >
+                {budgetStatus.state === 'over'
+                  ? `Over ${formatMoney(Math.abs(budgetStatus.remainingMinor))}`
+                  : `${formatMoney(budgetStatus.remainingMinor)} left`}
+              </Text>
+            </View>
+            <View style={[styles.track, { backgroundColor: themeColors.border }]}>
+              <View
+                style={[
+                  styles.fill,
+                  {
+                    width: `${Math.min(100, budgetStatus.percentUsed)}%`,
+                    backgroundColor:
+                      budgetStatus.state === 'over'
+                        ? themeColors.dangerText
+                        : themeColors.accent,
+                  },
+                ]}
+              />
+            </View>
+          </View>
+        ) : null}
+      </View>
+
+      {/* Collections & Splits Chart Card */}
+      <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+        Collections &amp; Splits
+      </Text>
+      <Pressable
+        style={[
+          styles.card,
+          shadows.card,
+          { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+        ]}
+        onPress={() => router.push('/(tabs)/splits')}
+      >
+        <View style={styles.barHeader}>
+          <View>
+            <Text style={[styles.collectEyebrow, { color: themeColors.textMuted }]}>
+              Total Pending to Collect
+            </Text>
+            <Text
+              style={[
+                styles.collectTotal,
+                {
+                  color:
+                    totalPendingCollectMinor > 0
+                      ? themeColors.dangerText
+                      : themeColors.successText,
+                },
+              ]}
+            >
+              {formatMoney(totalPendingCollectMinor)}
+            </Text>
+          </View>
+          <Text style={[styles.queueCta, { color: themeColors.accentStrong }]}>
+            Manage →
+          </Text>
+        </View>
+
+        <View style={styles.barBlock}>
+          <View style={styles.barHeader}>
+            <Text style={[styles.smallMeta, { color: themeColors.textSecondary }]}>
+              Collected: {formatMoney(totalCollectedMinor)}
+            </Text>
+            <Text style={[styles.smallMeta, { color: themeColors.textMuted }]}>
+              {totalReceivablePool > 0 ? `${collectedPct}% collected` : 'No dues yet'}
+            </Text>
+          </View>
+          <View style={[styles.track, { backgroundColor: themeColors.surfaceMuted }]}>
+            <View
+              style={[
+                styles.fill,
+                { width: `${collectedPct}%`, backgroundColor: themeColors.successText },
+              ]}
+            />
+          </View>
+        </View>
+
+        <View style={styles.twoCol}>
+          <View
+            style={[
+              styles.miniStatBox,
+              { backgroundColor: themeColors.surfaceMuted, borderColor: themeColors.border },
+            ]}
+          >
+            <Text style={[styles.kpiLabel, { color: themeColors.textMuted }]}>Split Bills</Text>
+            <Text style={[styles.miniStatVal, { color: themeColors.text }]}>
+              {formatMoney(splitPendingMinor)}
+            </Text>
+            <Text style={[styles.miniStatSub, { color: themeColors.textMuted }]}>
+              {splitUnpaidCount} unpaid · {splits.length} total
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.miniStatBox,
+              { backgroundColor: themeColors.surfaceMuted, borderColor: themeColors.border },
+            ]}
+          >
+            <Text style={[styles.kpiLabel, { color: themeColors.textMuted }]}>
+              Friends &amp; Loans
+            </Text>
+            <Text style={[styles.miniStatVal, { color: themeColors.text }]}>
+              {formatMoney(recSummary.totalPendingMinor)}
+            </Text>
+            <Text style={[styles.miniStatSub, { color: themeColors.textMuted }]}>
+              {recSummary.openCount} open due(s)
+            </Text>
+          </View>
+        </View>
+      </Pressable>
+
+      {/* Expense Mix Chart */}
+      <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+        Expense Mix ({yearMonth})
+      </Text>
+      <View
+        style={[
+          styles.card,
+          shadows.card,
+          { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+        ]}
+      >
+        <View style={[styles.stackedTrack, { backgroundColor: themeColors.surfaceMuted }]}>
+          {spendSummary.total_minor > 0 ? (
+            <>
+              <View
+                style={{
+                  width: `${generalSharePct}%`,
+                  height: '100%',
+                  backgroundColor: themeColors.accent,
+                }}
+              />
+              <View
+                style={{
+                  width: `${assetSharePct}%`,
+                  height: '100%',
+                  backgroundColor: themeColors.successText,
+                }}
+              />
+            </>
+          ) : null}
+        </View>
+        <View style={styles.legendRow}>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: themeColors.accent }]} />
+            <Text style={[styles.smallMeta, { color: themeColors.text }]}>
+              General: {formatMoney(spendSummary.general_minor)} ({generalSharePct}%)
+            </Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: themeColors.successText }]} />
+            <Text style={[styles.smallMeta, { color: themeColors.text }]}>
+              Assets: {formatMoney(spendSummary.asset_minor)} ({assetSharePct}%)
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      {/* Spending by Category */}
+      <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
+        Spending by Category ({yearMonth})
+      </Text>
+      <View
+        style={[
+          styles.card,
+          shadows.card,
+          { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+        ]}
+      >
+        {categoryRows.length === 0 ? (
+          <Text style={[styles.muted, { color: themeColors.textSecondary }]}>
+            Log expenses this month to see category breakdowns.
+          </Text>
+        ) : (
+          categoryRows.map((row) => {
+            const widthPct = Math.max(4, Math.round((row.total_minor / maxCategoryMinor) * 100));
+            const sharePct =
+              totalCategoryMinor > 0
+                ? Math.round((row.total_minor / totalCategoryMinor) * 100)
+                : 0;
+            return (
+              <View key={row.category_name ?? 'other'} style={styles.barBlock}>
+                <View style={styles.barHeader}>
+                  <Text style={[styles.barLabel, { color: themeColors.text }]}>
+                    {row.category_name ?? 'Other'}{' '}
+                    <Text style={[styles.barSharePct, { color: themeColors.textMuted }]}>
+                      ({sharePct}%)
+                    </Text>
+                  </Text>
+                  <Text style={[styles.barValue, { color: themeColors.text }]}>
+                    {formatMoney(row.total_minor)}
+                  </Text>
+                </View>
+                <View style={[styles.track, { backgroundColor: themeColors.surfaceMuted }]}>
+                  <View
+                    style={[
+                      styles.fill,
+                      { width: `${widthPct}%`, backgroundColor: themeColors.accent },
+                    ]}
+                  />
+                </View>
+              </View>
+            );
+          })
+        )}
+      </View>
+
+      {/* Repair-vs-Replace Watch */}
       <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
         Repair-vs-Replace Watch
       </Text>
@@ -377,60 +636,7 @@ export default function InsightsScreen() {
         ))
       )}
 
-      <View style={styles.sectionHeaderRow}>
-        <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
-          Spending by Category ({yearMonth})
-        </Text>
-        <View style={styles.monthStepper}>
-          <Pressable
-            accessibilityLabel="Previous month"
-            style={styles.monthBtn}
-            onPress={() => setYearMonth((m) => shiftYearMonth(m, -1))}
-          >
-            <Ionicons name="chevron-back" size={14} color={colors.textSecondary} />
-          </Pressable>
-          <Pressable
-            accessibilityLabel="Next month"
-            disabled={isCurrentMonth}
-            style={[styles.monthBtn, isCurrentMonth && styles.monthBtnDisabled]}
-            onPress={() => setYearMonth((m) => shiftYearMonth(m, 1))}
-          >
-            <Ionicons
-              name="chevron-forward"
-              size={14}
-              color={isCurrentMonth ? colors.textSubtle : colors.textSecondary}
-            />
-          </Pressable>
-        </View>
-      </View>
-      <View style={[styles.card, shadows.card]}>
-        {categoryRows.length === 0 ? (
-          <Text style={styles.muted}>Log expenses this month to see category breakdowns.</Text>
-        ) : (
-          categoryRows.map((row) => {
-            const widthPct = Math.max(4, Math.round((row.total_minor / maxCategoryMinor) * 100));
-            const sharePct =
-              totalCategoryMinor > 0
-                ? Math.round((row.total_minor / totalCategoryMinor) * 100)
-                : 0;
-            return (
-              <View key={row.category_name ?? 'other'} style={styles.barBlock}>
-                <View style={styles.barHeader}>
-                  <Text style={styles.barLabel}>
-                    {row.category_name ?? 'Other'}{' '}
-                    <Text style={styles.barSharePct}>({sharePct}%)</Text>
-                  </Text>
-                  <Text style={styles.barValue}>{formatMoney(row.total_minor)}</Text>
-                </View>
-                <View style={styles.track}>
-                  <View style={[styles.fill, { width: `${widthPct}%` }]} />
-                </View>
-              </View>
-            );
-          })
-        )}
-      </View>
-
+      {/* Upcoming Reminders */}
       <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
         Upcoming Reminders (Next 45 Days)
       </Text>
@@ -453,7 +659,10 @@ export default function InsightsScreen() {
           return (
             <Pressable
               key={item.schedule_id}
-              style={styles.queueRow}
+              style={[
+                styles.queueRow,
+                { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+              ]}
               onPress={() =>
                 router.push({
                   pathname: '/expense/add',
@@ -465,18 +674,18 @@ export default function InsightsScreen() {
               }
             >
               <View style={styles.queueLeft}>
-                <Text style={styles.queueTitle}>
+                <Text style={[styles.queueTitle, { color: themeColors.text }]}>
                   {item.asset_name} · {item.title}
                 </Text>
                 <View style={styles.queueMetaRow}>
-                  <Text style={styles.queueDate}>
+                  <Text style={[styles.queueDate, { color: themeColors.textMuted }]}>
                     Due: {item.next_due_date ?? 'Mileage threshold'}
                   </Text>
                   {dueStatus ? (
                     <Text
                       style={[
                         styles.queueStatusText,
-                        isUrgent ? styles.queueStatusUrgent : styles.queueStatusSoon,
+                        isUrgent ? styles.queueStatusUrgent : { color: themeColors.accentStrong },
                       ]}
                     >
                       {dueStatus.label}
@@ -490,653 +699,199 @@ export default function InsightsScreen() {
         })
       )}
 
-      <View style={styles.sectionHeaderRow}>
-        <Text style={[styles.sectionTitle, { marginTop: 0, marginBottom: 0 }]}>
-          Recurring Bills & Subscriptions
-        </Text>
-        <Pressable onPress={() => setShowAddBill((prev) => !prev)}>
-          <Text style={styles.addLinkText}>{showAddBill ? 'Cancel' : '+ Add Bill'}</Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.card}>
-        {showAddBill ? (
-          <View style={styles.billForm}>
-            <TextInput
-              style={styles.authInput}
-              value={billTitle}
-              onChangeText={setBillTitle}
-              placeholder="Bill name (e.g. Broadband, Rent, EMI)"
-            />
-            <View style={styles.billFormRow}>
-              <TextInput
-                style={[styles.authInput, { flex: 1 }]}
-                value={billAmount}
-                onChangeText={setBillAmount}
-                placeholder="Amount"
-                keyboardType="decimal-pad"
-              />
-              <TextInput
-                style={[styles.authInput, { width: 84 }]}
-                value={billInterval}
-                onChangeText={setBillInterval}
-                placeholder="Months"
-                keyboardType="number-pad"
-              />
-            </View>
-            <TextInput
-              style={styles.authInput}
-              value={billDueDate}
-              onChangeText={setBillDueDate}
-              placeholder="Next due date (YYYY-MM-DD)"
-            />
-            <Pressable style={styles.billAddBtn} onPress={handleAddRecurringBill}>
-              <Text style={styles.billAddBtnText}>Save Recurring Bill</Text>
-            </Pressable>
-          </View>
-        ) : null}
-
-        {recurringBills.length === 0 ? (
-          <Text style={styles.muted}>
-            Track rent, EMIs, broadband, or subscriptions and log them in one tap.
-          </Text>
-        ) : (
-          recurringBills.map((bill) => (
-            <View key={bill.id} style={styles.billRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.queueTitle}>{bill.title}</Text>
-                <Text style={styles.queueDate}>
-                  {formatMoney(bill.amount_minor)} · Every {bill.interval_months} mo · Due {bill.next_due_date}
-                </Text>
-              </View>
-              <Pressable
-                style={styles.billPayBtn}
-                onPress={() => handlePayRecurringBill(bill)}
-              >
-                <Text style={styles.billPayBtnText}>Paid</Text>
-              </Pressable>
-              <Pressable
-                accessibilityLabel={`Delete ${bill.title}`}
-                style={styles.billDelBtn}
-                onPress={() => handleDeleteRecurringBill(bill.id)}
-              >
-                <Ionicons name="trash-outline" size={16} color={colors.dangerText} />
-              </Pressable>
-            </View>
-          ))
-        )}
-      </View>
-
-      <Text style={[styles.sectionTitle, { color: themeColors.text }]}>
-        Cloud Sync (Firebase)
-      </Text>
-      <View
+      {/* Link to Settings */}
+      <Pressable
         style={[
-          styles.card,
+          styles.settingsLinkCard,
           { backgroundColor: themeColors.surface, borderColor: themeColors.border },
         ]}
+        onPress={() => router.push('/settings')}
       >
-        <View style={styles.syncHeaderRow}>
-          <View
-            style={[
-              styles.statusPill,
-              syncStatus.isOnline ? styles.statusOnline : styles.statusOffline,
-            ]}
-          >
-            <Text
-              style={[
-                styles.statusPillText,
-                syncStatus.isOnline ? styles.statusOnlineText : styles.statusOfflineText,
-              ]}
-            >
-              {syncStatus.isOnline ? 'Online' : 'Offline'}
-            </Text>
-          </View>
-          <Text style={styles.syncMeta}>
-            Pending changes: {syncStatus.pendingCount}
-            {syncStatus.lastSyncedAt
-              ? ` · Last synced ${syncStatus.lastSyncedAt.slice(0, 16).replace('T', ' ')}`
-              : ''}
+        <Ionicons name="settings-outline" size={18} color={themeColors.accentStrong} />
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.settingsLinkTitle, { color: themeColors.text }]}>
+            Cloud Sync, Data &amp; Backup
+          </Text>
+          <Text style={[styles.settingsLinkSub, { color: themeColors.textMuted }]}>
+            Manage Firebase sync, JSON/CSV exports, restore &amp; preferences in Settings
           </Text>
         </View>
-
-        <Pressable
-          style={[
-            styles.householdRow,
-            { backgroundColor: themeColors.surfaceMuted, borderColor: themeColors.border },
-          ]}
-          onPress={() => router.push('/settings')}
-        >
-          <Ionicons name="people-outline" size={16} color={themeColors.accentStrong} />
-          <Text style={[styles.householdRowText, { color: themeColors.text }]}>
-            {household
-              ? `Household: ${household.name} · ${household.inviteCode}`
-              : 'Family Sharing: Not set up yet'}
-          </Text>
-          <Text style={[styles.householdRowCta, { color: themeColors.accentStrong }]}>
-            {household ? 'Manage →' : 'Set up →'}
-          </Text>
-        </Pressable>
-
-        {!syncStatus.configured ? (
-          <Text style={styles.muted}>
-            Firebase SDK config is not set yet. Local SQLite storage works offline; add
-            EXPO_PUBLIC_FIREBASE_* keys in .env to enable cloud sync.
-          </Text>
-        ) : syncStatus.uid ? (
-          <View style={styles.backupActions}>
-            <View style={styles.profileHeader}>
-              {syncStatus.photoUrl ? (
-                <Image source={{ uri: syncStatus.photoUrl }} style={styles.avatarPhoto} />
-              ) : (
-                <View style={styles.avatarCircle}>
-                  <Text style={styles.avatarText}>{userInitial}</Text>
-                </View>
-              )}
-              <View style={styles.profileInfo}>
-                <Text style={styles.signedInText}>
-                  Signed in as{' '}
-                  {syncStatus.displayName
-                    ? `${syncStatus.displayName} (${syncStatus.email ?? syncStatus.uid})`
-                    : syncStatus.email ?? syncStatus.uid}
-                </Text>
-                <Text style={styles.profileMeta}>
-                  Mobile: {syncStatus.mobile ?? 'Not added'}
-                  {syncStatus.city ? ` · ${syncStatus.city}` : ''} · Currency:{' '}
-                  {syncStatus.currency ?? currency.code}
-                </Text>
-              </View>
-            </View>
-            {syncStatus.lastError ? (
-              <Text style={styles.syncErrorText}>Last error: {syncStatus.lastError}</Text>
-            ) : null}
-
-            {editingProfile ? (
-              <View style={styles.profileEditor}>
-                <TextInput
-                  style={styles.authInput}
-                  value={profileName}
-                  onChangeText={setProfileName}
-                  placeholder="Full Name"
-                  autoCapitalize="words"
-                />
-                <TextInput
-                  style={styles.authInput}
-                  value={profileMobile}
-                  onChangeText={setProfileMobile}
-                  placeholder="Mobile Number"
-                  keyboardType="phone-pad"
-                />
-                <View style={styles.currencyRow}>
-                  {SUPPORTED_CURRENCIES.map((item) => {
-                    const active = profileCurrency === item.code;
-                    return (
-                      <Pressable
-                        key={item.code}
-                        style={[styles.currencyChip, active && styles.currencyChipActive]}
-                        onPress={() => setProfileCurrency(item.code)}
-                      >
-                        <Text
-                          style={[
-                            styles.currencyChipText,
-                            active && styles.currencyChipTextActive,
-                          ]}
-                        >
-                          {item.code} ({item.symbol.trim()})
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-                <View style={styles.twoActionRow}>
-                  <Pressable
-                    style={[styles.backupBtnSecondary, styles.halfBtn]}
-                    disabled={busyAction !== null}
-                    onPress={() => setEditingProfile(false)}
-                  >
-                    <Text style={styles.backupBtnSecondaryText}>Cancel</Text>
-                  </Pressable>
-                  <Pressable
-                    style={[styles.backupBtnPrimary, styles.halfBtn]}
-                    disabled={busyAction !== null}
-                    onPress={handleSaveProfile}
-                  >
-                    <Text style={styles.backupBtnPrimaryText}>
-                      {busyAction === 'profile' ? 'Saving...' : 'Save Profile'}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            ) : (
-              <Pressable
-                style={styles.backupBtnSecondary}
-                disabled={busyAction !== null}
-                onPress={() => {
-                  setProfileName(syncStatus.displayName ?? '');
-                  setProfileMobile(syncStatus.mobile ?? '');
-                  setProfileCurrency(syncStatus.currency ?? currency.code);
-                  setEditingProfile(true);
-                }}
-              >
-                <Text style={styles.backupBtnSecondaryText}>Edit Profile & Currency</Text>
-              </Pressable>
-            )}
-
-            <Pressable
-              style={[styles.backupBtnPrimary, { backgroundColor: themeColors.accent }]}
-              disabled={busyAction !== null || syncStatus.isSyncing}
-              onPress={handleSyncNow}
-            >
-              <Text style={[styles.backupBtnPrimaryText, { color: themeColors.textOnDark }]}>
-                {syncStatus.isSyncing || busyAction === 'sync' ? 'Syncing...' : 'Sync Now'}
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[
-                styles.backupBtnSecondary,
-                {
-                  backgroundColor: themeColors.surfaceMuted,
-                  borderWidth: 1,
-                  borderColor: themeColors.border,
-                },
-              ]}
-              disabled={busyAction !== null}
-              onPress={handleSignOut}
-            >
-              <Text style={[styles.backupBtnSecondaryText, { color: themeColors.text }]}>
-                Sign Out
-              </Text>
-            </Pressable>
-          </View>
-        ) : (
-          <View style={styles.backupActions}>
-            <Text style={[styles.backupSub, { color: themeColors.textSecondary }]}>
-              Sign in or create an account to automatically sync your local SQLite ledger and
-              currency preference across devices.
-            </Text>
-            <View style={styles.twoActionRow}>
-              <Pressable
-                style={[
-                  styles.backupBtnPrimary,
-                  styles.halfBtn,
-                  { backgroundColor: themeColors.accent },
-                ]}
-                disabled={busyAction !== null}
-                onPress={() => router.push('/auth/sign-in')}
-              >
-                <Text style={[styles.backupBtnPrimaryText, { color: themeColors.textOnDark }]}>
-                  Sign In
-                </Text>
-              </Pressable>
-              <Pressable
-                style={[
-                  styles.backupBtnSecondary,
-                  styles.halfBtn,
-                  {
-                    backgroundColor: themeColors.surfaceMuted,
-                    borderWidth: 1,
-                    borderColor: themeColors.border,
-                  },
-                ]}
-                disabled={busyAction !== null}
-                onPress={() => router.push('/auth/sign-up')}
-              >
-                <Text style={[styles.backupBtnSecondaryText, { color: themeColors.text }]}>
-                  Sign Up
-                </Text>
-              </Pressable>
-            </View>
-            <Pressable
-              style={[
-                styles.googleQuickBtn,
-                {
-                  backgroundColor: themeColors.surface,
-                  borderColor: themeColors.border,
-                },
-              ]}
-              disabled={busyAction !== null}
-              onPress={handleGoogleQuickSignIn}
-            >
-              <Text style={styles.googleBadge}>G</Text>
-              <Text style={[styles.googleQuickBtnText, { color: themeColors.text }]}>
-                {busyAction === 'auth' ? 'Connecting Google...' : 'Continue with Google'}
-              </Text>
-            </Pressable>
-
-            <Text style={[styles.currencyLabel, { color: themeColors.textSecondary }]}>
-              Display Currency
-            </Text>
-            <View style={styles.currencyRow}>
-              {SUPPORTED_CURRENCIES.map((item) => {
-                const active = currency.code === item.code;
-                return (
-                  <Pressable
-                    key={item.code}
-                    style={[
-                      styles.currencyChip,
-                      {
-                        backgroundColor: active ? themeColors.accent : themeColors.surfaceMuted,
-                        borderColor: active ? themeColors.accent : themeColors.border,
-                      },
-                    ]}
-                    disabled={busyAction !== null}
-                    onPress={() => handleQuickCurrencyChange(item.code)}
-                  >
-                    <Text
-                      style={[
-                        styles.currencyChipText,
-                        { color: active ? themeColors.textOnDark : themeColors.textSecondary },
-                      ]}
-                    >
-                      {item.code} ({item.symbol.trim()})
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        )}
-      </View>
-
-      <Text style={[styles.sectionTitle, { color: themeColors.text }]}>Data & Backup</Text>
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: themeColors.surface, borderColor: themeColors.border },
-        ]}
-      >
-        <Text style={[styles.backupSub, { color: themeColors.textSecondary }]}>
-          Keep offline backups of your ledger, asset templates, and schedules or export a CSV for
-          spreadsheets.
-        </Text>
-        <View style={styles.backupActions}>
-          <Pressable
-            style={[styles.backupBtnPrimary, { backgroundColor: themeColors.accent }]}
-            disabled={busyAction !== null}
-            onPress={handleExportJson}
-          >
-            <Text style={[styles.backupBtnPrimaryText, { color: themeColors.textOnDark }]}>
-              {busyAction === 'json' ? 'Exporting JSON...' : 'Export JSON Backup'}
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[
-              styles.backupBtnSecondary,
-              {
-                backgroundColor: themeColors.surfaceMuted,
-                borderWidth: 1,
-                borderColor: themeColors.border,
-              },
-            ]}
-            disabled={busyAction !== null}
-            onPress={handleExportCsv}
-          >
-            <Text style={[styles.backupBtnSecondaryText, { color: themeColors.text }]}>
-              {busyAction === 'csv' ? 'Exporting CSV...' : 'Export CSV Ledger'}
-            </Text>
-          </Pressable>
-          <Pressable
-            style={[
-              styles.backupBtnSecondary,
-              {
-                backgroundColor: themeColors.surfaceMuted,
-                borderWidth: 1,
-                borderColor: themeColors.border,
-              },
-            ]}
-            disabled={busyAction !== null}
-            onPress={handleRestoreBackup}
-          >
-            <Text style={[styles.backupBtnSecondaryText, { color: themeColors.text }]}>
-              {busyAction === 'restore' ? 'Restoring...' : 'Restore Backup'}
-            </Text>
-          </Pressable>
-        </View>
-      </View>
+        <Ionicons name="chevron-forward" size={18} color={themeColors.textMuted} />
+      </Pressable>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.bg },
+  container: { flex: 1 },
   content: { padding: spacing.lg, paddingBottom: 44, ...pageContentLayout },
-  heading: { fontSize: 22, fontWeight: '800', color: colors.text, marginBottom: spacing.md },
-  sectionHeaderRow: {
+  headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: spacing.sm,
-    marginBottom: spacing.sm,
+    marginBottom: spacing.md,
   },
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.text,
-    marginTop: spacing.sm,
-    marginBottom: spacing.sm,
-  },
+  heading: { fontSize: 22, fontWeight: '800' },
   monthStepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  monthLabel: { fontSize: 13, fontWeight: '700', fontVariant: [...tabularNums] },
   monthBtn: {
     width: 28,
     height: 28,
     borderRadius: radii.pill,
-    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  monthBtnDisabled: { opacity: 0.45 },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
+  monthBtnDisabled: { opacity: 0.4 },
+  heroCard: {
+    borderRadius: radii.xl,
+    padding: spacing.lg,
     marginBottom: spacing.md,
   },
-  alertCard: {
-    backgroundColor: colors.dangerBg,
-    borderRadius: radii.lg,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: colors.dangerBorder,
-    marginBottom: 10,
-  },
-  alertTitle: { fontSize: 13, fontWeight: '700', color: colors.dangerText },
-  alertSub: { fontSize: 12, color: '#7F1D1D', marginTop: 4 },
-  muted: { fontSize: 13, color: colors.textMuted },
-  barBlock: { marginBottom: spacing.md },
-  barHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 5 },
-  barLabel: { fontSize: 13, fontWeight: '600', color: '#1E293B' },
-  barSharePct: { fontSize: 12, fontWeight: '500', color: colors.textMuted },
-  barValue: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.text,
-    fontVariant: [...tabularNums],
-  },
-  track: { height: 8, backgroundColor: colors.border, borderRadius: 6, overflow: 'hidden' },
-  fill: { height: '100%', backgroundColor: colors.accent, borderRadius: 6 },
-  queueRow: {
+  heroHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: colors.surface,
+  },
+  heroEyebrow: { fontSize: 12, fontWeight: '700' },
+  ratePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: radii.pill,
+  },
+  ratePillText: { fontSize: 11, fontWeight: '700' },
+  heroBalance: {
+    fontSize: 32,
+    fontWeight: '800',
+    fontVariant: [...tabularNums],
+    marginTop: 2,
+    marginBottom: 12,
+  },
+  kpiGrid: { flexDirection: 'row', gap: 8 },
+  kpiCell: {
+    flex: 1,
     borderRadius: radii.md,
-    padding: 14,
     borderWidth: 1,
-    borderColor: colors.border,
+    padding: 10,
+  },
+  kpiLabel: { fontSize: 11, fontWeight: '600' },
+  kpiValue: {
+    fontSize: 13,
+    fontWeight: '800',
+    marginTop: 3,
+    fontVariant: [...tabularNums],
+  },
+  chartBlock: { marginTop: 12, gap: 6 },
+  chartRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chartLabel: { width: 26, fontSize: 11, fontWeight: '700' },
+  chartTrack: { flex: 1, height: 8, borderRadius: radii.pill, overflow: 'hidden' },
+  chartFill: { height: '100%', borderRadius: radii.pill },
+  chartAmt: {
+    width: 78,
+    textAlign: 'right',
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: [...tabularNums],
+  },
+  budgetWrap: { marginTop: 12, paddingTop: 10, borderTopWidth: 1 },
+  budgetText: { fontSize: 11, fontWeight: '600' },
+  sectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: spacing.sm,
     marginBottom: spacing.sm,
   },
-  queueLeft: { flex: 1, paddingRight: 10 },
-  queueTitle: { fontSize: 13, fontWeight: '700', color: colors.text },
-  queueMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
-  queueDate: { fontSize: 12, color: colors.textMuted },
-  queueStatusText: {
-    fontSize: 10,
-    fontWeight: '700',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: radii.pill,
-  },
-  queueStatusUrgent: { backgroundColor: colors.dangerBg, color: colors.dangerText },
-  queueStatusSoon: { backgroundColor: colors.accentSoft, color: colors.accentStrong },
-  queueCta: { fontSize: 13, fontWeight: '700', color: colors.accent },
-  syncHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginBottom: 10,
-    flexWrap: 'wrap',
-  },
-  statusPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radii.pill },
-  statusOnline: { backgroundColor: colors.accentSoft },
-  statusOffline: { backgroundColor: colors.warningSoft },
-  statusPillText: { fontSize: 11, fontWeight: '700' },
-  statusOnlineText: { color: colors.accentStrong },
-  statusOfflineText: { color: colors.warningText },
-  syncMeta: { fontSize: 11, color: colors.textSecondary, flex: 1 },
-  householdRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  card: {
+    borderRadius: radii.lg,
     borderWidth: 1,
-    borderRadius: radii.md,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  collectEyebrow: { fontSize: 11, fontWeight: '600' },
+  collectTotal: {
+    fontSize: 22,
+    fontWeight: '800',
+    fontVariant: [...tabularNums],
+    marginTop: 2,
     marginBottom: 10,
   },
-  householdRowText: {
+  twoCol: { flexDirection: 'row', gap: 8, marginTop: 6 },
+  miniStatBox: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  householdRowCta: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  addLinkText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: colors.accentStrong,
-  },
-  billForm: {
-    gap: 8,
-    marginBottom: 12,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  billFormRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  billAddBtn: {
-    backgroundColor: colors.accent,
     borderRadius: radii.md,
-    paddingVertical: 10,
-    alignItems: 'center',
+    borderWidth: 1,
+    padding: 10,
   },
-  billAddBtnText: {
-    color: colors.textOnDark,
-    fontSize: 13,
-    fontWeight: '700',
+  miniStatVal: {
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: [...tabularNums],
+    marginTop: 2,
   },
-  billRow: {
+  miniStatSub: { fontSize: 11, marginTop: 2 },
+  stackedTrack: {
     flexDirection: 'row',
-    alignItems: 'center',
+    height: 12,
+    borderRadius: radii.pill,
+    overflow: 'hidden',
+    marginBottom: 10,
+  },
+  legendRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     gap: 8,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.surfaceTint,
   },
-  billPayBtn: {
-    backgroundColor: colors.accentSoft,
-    borderRadius: radii.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 10, height: 10, borderRadius: 5 },
+  smallMeta: { fontSize: 12, fontWeight: '600' },
+  muted: { fontSize: 13, lineHeight: 19 },
+  alertCard: {
+    backgroundColor: colors.dangerBg,
+    borderColor: colors.dangerBorder,
+    borderWidth: 1,
+    borderRadius: radii.lg,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
   },
-  billPayBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.accentStrong,
-  },
-  billDelBtn: {
-    padding: 6,
-  },
-  profileHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
-  avatarCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: radii.pill,
-    backgroundColor: colors.heroBg,
+  alertTitle: { fontSize: 14, fontWeight: '700', color: colors.dangerText },
+  alertSub: { fontSize: 12, color: colors.dangerText, marginTop: 3 },
+  barBlock: { marginBottom: 10 },
+  barHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    justifyContent: 'center',
+    marginBottom: 4,
   },
-  avatarPhoto: {
-    width: 38,
-    height: 38,
-    borderRadius: radii.pill,
-  },
-  avatarText: { color: colors.textOnDark, fontSize: 15, fontWeight: '800' },
-  profileInfo: { flex: 1 },
-  signedInText: { fontSize: 13, fontWeight: '700', color: colors.text, marginBottom: 2 },
-  profileMeta: { fontSize: 12, color: colors.textSecondary },
-  syncErrorText: { fontSize: 12, color: colors.dangerText, marginBottom: 4 },
-  profileEditor: { gap: spacing.sm, marginTop: 4, marginBottom: 4 },
-  twoActionRow: { flexDirection: 'row', gap: spacing.sm },
-  halfBtn: { flex: 1 },
-  googleQuickBtn: {
+  barLabel: { fontSize: 13, fontWeight: '600' },
+  barSharePct: { fontSize: 12, fontWeight: '500' },
+  barValue: { fontSize: 13, fontWeight: '700', fontVariant: [...tabularNums] },
+  track: { height: 8, borderRadius: radii.pill, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: radii.pill },
+  queueRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
     borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.md,
-    paddingVertical: 11,
+    padding: spacing.md,
+    marginBottom: spacing.sm,
   },
-  googleBadge: { fontSize: 15, fontWeight: '800', color: '#EA4335' },
-  googleQuickBtnText: { color: colors.text, fontSize: 13, fontWeight: '700' },
-  currencyLabel: { fontSize: 12, fontWeight: '700', color: '#334155', marginTop: 4 },
-  currencyRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  currencyChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-  },
-  currencyChipActive: { backgroundColor: colors.heroBg, borderColor: colors.heroBg },
-  currencyChipText: { fontSize: 11, fontWeight: '600', color: '#334155' },
-  currencyChipTextActive: { color: colors.textOnDark, fontWeight: '700' },
-  authInput: {
-    backgroundColor: colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radii.md,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
-    color: colors.text,
-  },
-  backupSub: { fontSize: 12, color: colors.textSecondary, marginBottom: 8, lineHeight: 18 },
-  backupActions: { gap: spacing.sm },
-  backupBtnPrimary: {
-    backgroundColor: colors.heroBg,
-    paddingVertical: 12,
-    borderRadius: radii.md,
+  queueLeft: { flex: 1 },
+  queueTitle: { fontSize: 14, fontWeight: '700' },
+  queueMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 3 },
+  queueDate: { fontSize: 12 },
+  queueStatusText: { fontSize: 11, fontWeight: '700' },
+  queueStatusUrgent: { color: colors.dangerText },
+  queueCta: { fontSize: 13, fontWeight: '700' },
+  settingsLinkCard: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: spacing.md,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    marginTop: spacing.md,
   },
-  backupBtnPrimaryText: { color: colors.textOnDark, fontSize: 13, fontWeight: '700' },
-  backupBtnSecondary: {
-    backgroundColor: colors.surfaceTint,
-    paddingVertical: 12,
-    borderRadius: radii.md,
-    alignItems: 'center',
-  },
-  backupBtnSecondaryText: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  settingsLinkTitle: { fontSize: 14, fontWeight: '700' },
+  settingsLinkSub: { fontSize: 12, marginTop: 2 },
 });

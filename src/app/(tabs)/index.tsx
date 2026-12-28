@@ -14,6 +14,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { getAssetTypeIcon, getCategoryIcon } from '../../constants/uiIcons';
 import { getDueSoonSchedules, getMonthlySpendSummary } from '../../db/repositories/assetRepo';
 import { ExpenseListItem, listExpenses } from '../../db/repositories/expenseRepo';
+import { getReceivableSummary } from '../../db/repositories/receivableRepo';
+import { listSplitsSummary } from '../../db/repositories/splitRepo';
 import { useCurrency } from '../../hooks/useCurrency';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { evaluateBudgetStatus, getMonthlyBudgetMinor } from '../../services/budgetService';
@@ -61,28 +63,39 @@ export default function HomeDashboardScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [monthlyBudgetMinor, setMonthlyBudgetMinor] = useState<number | null>(null);
+  const [pendingCollectMinor, setPendingCollectMinor] = useState(0);
 
   const loadDashboard = useCallback(async () => {
     const todayStr = getLocalDateStr();
     const dueCutoffDate = getLocalDatePlusDays(21);
 
-    const [spendRes, dueRes, recentRows, budgetMinor] = await Promise.all([
-      getMonthlySpendSummary(yearMonth),
-      getDueSoonSchedules(dueCutoffDate, 500, todayStr),
-      listExpenses({
-        assetOnly: filterMode === 'asset_only',
-        search: searchQuery,
-        limit: PAGE_SIZE,
-        offset: 0,
-      }),
-      getMonthlyBudgetMinor().catch(() => null),
-    ]);
+    const [spendRes, dueRes, recentRows, budgetMinor, recSummary, splitRows] =
+      await Promise.all([
+        getMonthlySpendSummary(yearMonth),
+        getDueSoonSchedules(dueCutoffDate, 500, todayStr),
+        listExpenses({
+          assetOnly: filterMode === 'asset_only',
+          search: searchQuery,
+          limit: PAGE_SIZE,
+          offset: 0,
+        }),
+        getMonthlyBudgetMinor().catch(() => null),
+        getReceivableSummary().catch(() => ({
+          openCount: 0,
+          totalPendingMinor: 0,
+          totalCollectedMinor: 0,
+          monthlyCardEmiMinor: 0,
+        })),
+        listSplitsSummary().catch(() => []),
+      ]);
 
     if (spendRes) setSummary(spendRes);
     setDueSoon(dueRes);
     setExpenses(recentRows);
     setHasMore(recentRows.length === PAGE_SIZE);
     setMonthlyBudgetMinor(budgetMinor);
+    const splitPending = splitRows.reduce((acc, s) => acc + s.pendingMinor, 0);
+    setPendingCollectMinor(recSummary.totalPendingMinor + splitPending);
   }, [filterMode, searchQuery, yearMonth]);
 
   useFocusEffect(
@@ -319,6 +332,40 @@ export default function HomeDashboardScreen() {
                 </View>
               ) : null}
             </View>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.splitsBanner,
+                elevation.card,
+                {
+                  backgroundColor: themeColors.surface,
+                  borderColor:
+                    pendingCollectMinor > 0 ? themeColors.accent : themeColors.border,
+                },
+                pressed && styles.pressed,
+              ]}
+              onPress={() => router.push('/(tabs)/splits')}
+            >
+              <View
+                style={[
+                  styles.splitsIconWrap,
+                  { backgroundColor: themeColors.accentSoft },
+                ]}
+              >
+                <Ionicons name="people-outline" size={18} color={themeColors.accentStrong} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.splitsBannerTitle, { color: themeColors.text }]}>
+                  Splits &amp; Dues
+                </Text>
+                <Text style={[styles.splitsBannerSub, { color: themeColors.textSecondary }]}>
+                  {pendingCollectMinor > 0
+                    ? `${formatInr(pendingCollectMinor)} pending to collect`
+                    : 'Manage split bills, groups & friend dues'}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={themeColors.accentStrong} />
+            </Pressable>
 
             {dueSoon.length > 0 ? (
               <>
@@ -762,4 +809,23 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
   },
   fabText: { color: colors.textOnDark, fontSize: 15, fontWeight: '700' },
+  splitsBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: spacing.lg,
+  },
+  splitsIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splitsBannerTitle: { fontSize: 14, fontWeight: '700' },
+  splitsBannerSub: { fontSize: 12, marginTop: 1 },
 });

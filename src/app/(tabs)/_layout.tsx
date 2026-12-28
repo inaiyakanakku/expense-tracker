@@ -125,8 +125,9 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="splits"
         options={{
-          title: 'Splits',
-          headerTitle: () => <BrandHeaderTitle title="Splits" />,
+          href: null,
+          title: 'Splits & Dues',
+          headerTitle: () => <BrandHeaderTitle title="Splits & Dues" />,
           tabBarLabel: 'Splits',
           tabBarIcon: ({ focused }) => (
             <TabIcon
@@ -140,7 +141,6 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="assets"
         options={{
-          href: null,
           title: 'Assets',
           headerTitle: () => <BrandHeaderTitle title="Assets" />,
           tabBarLabel: 'Assets',

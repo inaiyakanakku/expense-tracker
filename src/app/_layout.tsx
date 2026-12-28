@@ -307,6 +307,15 @@ export default function RootLayout() {
         }}
       />
       <Stack.Screen
+        name="auth/phone-login"
+        options={{
+          title: 'Phone Sign In',
+          headerShown: false,
+          gestureEnabled: false,
+          animation: 'fade',
+        }}
+      />
+      <Stack.Screen
         name="settings"
         options={{
           title: 'Settings',

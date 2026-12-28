@@ -30,7 +30,14 @@ jest.mock('../services/attachments', () => ({
 jest.mock('../services/syncService', () => ({
   subscribeSyncStatus: jest.fn(),
   updateUserProfile: jest.fn().mockResolvedValue({}),
+  syncNow: jest.fn().mockResolvedValue({ status: 'synced', pushed: 0, pulled: 0 }),
   signOutFirebase: jest.fn(),
+}));
+
+jest.mock('../services/exportService', () => ({
+  exportFullBackupJson: jest.fn(),
+  exportExpensesCsv: jest.fn(),
+  pickAndRestoreBackupJson: jest.fn(),
 }));
 
 describe('SettingsScreen', () => {

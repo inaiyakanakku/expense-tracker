@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { FormErrorBanner } from '../../components/FormErrorBanner';
 import { useAppTheme } from '../../hooks/useAppTheme';
 import { pageContentLayout, spacing } from '../../theme/tokens';
@@ -146,15 +147,27 @@ export default function SignInScreen() {
           </View>
         ) : null}
 
-        <View style={styles.card}>
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+          ]}
+        >
           <FormErrorBanner message={formError} />
-          <Text style={styles.label}>Email</Text>
+          <Text style={[styles.label, { color: themeColors.textSecondary }]}>Email</Text>
           <TextInput
-            style={styles.input}
+            style={[
+              styles.input,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderColor: themeColors.borderStrong,
+                color: themeColors.text,
+              },
+            ]}
             value={email}
             onChangeText={setEmail}
             placeholder="you@example.com"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={themeColors.textMuted}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="email-address"
@@ -162,14 +175,22 @@ export default function SignInScreen() {
             editable={busyMode === null}
           />
 
-          <Text style={styles.label}>Password</Text>
-          <View style={styles.passwordWrap}>
+          <Text style={[styles.label, { color: themeColors.textSecondary }]}>Password</Text>
+          <View
+            style={[
+              styles.passwordWrap,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderColor: themeColors.borderStrong,
+              },
+            ]}
+          >
             <TextInput
-              style={styles.passwordInput}
+              style={[styles.passwordInput, { color: themeColors.text }]}
               value={password}
               onChangeText={setPassword}
               placeholder="Enter password"
-              placeholderTextColor="#94A3B8"
+              placeholderTextColor={themeColors.textMuted}
               secureTextEntry={!showPassword}
               textContentType="password"
               editable={busyMode === null}
@@ -178,40 +199,66 @@ export default function SignInScreen() {
               style={styles.togglePassBtn}
               onPress={() => setShowPassword((prev) => !prev)}
             >
-              <Text style={styles.togglePassText}>{showPassword ? 'Hide' : 'Show'}</Text>
+              <Text style={[styles.togglePassText, { color: themeColors.accentStrong }]}>
+                {showPassword ? 'Hide' : 'Show'}
+              </Text>
             </Pressable>
           </View>
 
           <Pressable
             style={[
               styles.primaryBtn,
+              { backgroundColor: themeColors.accent },
               (busyMode !== null || !firebaseReady) && styles.btnDisabled,
             ]}
             disabled={busyMode !== null || !firebaseReady}
             onPress={handleEmailSignIn}
           >
-            <Text style={styles.primaryBtnText}>
+            <Text style={[styles.primaryBtnText, { color: themeColors.textOnDark }]}>
               {busyMode === 'email' ? 'Signing In...' : 'Sign In'}
             </Text>
           </Pressable>
 
           <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>or</Text>
-            <View style={styles.dividerLine} />
+            <View style={[styles.dividerLine, { backgroundColor: themeColors.border }]} />
+            <Text style={[styles.dividerText, { color: themeColors.textMuted }]}>or</Text>
+            <View style={[styles.dividerLine, { backgroundColor: themeColors.border }]} />
           </View>
 
           <Pressable
             style={[
               styles.googleBtn,
+              {
+                backgroundColor: themeColors.surfaceMuted,
+                borderColor: themeColors.borderStrong,
+              },
               (busyMode !== null || !firebaseReady) && styles.btnDisabled,
             ]}
             disabled={busyMode !== null || !firebaseReady}
             onPress={handleGoogleSignIn}
           >
             <Text style={styles.googleBadge}>G</Text>
-            <Text style={styles.googleBtnText}>
+            <Text style={[styles.googleBtnText, { color: themeColors.text }]}>
               {busyMode === 'google' ? 'Connecting Google...' : 'Continue with Google'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={[
+              styles.googleBtn,
+              {
+                marginTop: 10,
+                backgroundColor: themeColors.surfaceMuted,
+                borderColor: themeColors.borderStrong,
+              },
+              (busyMode !== null || !firebaseReady) && styles.btnDisabled,
+            ]}
+            disabled={busyMode !== null || !firebaseReady}
+            onPress={() => router.replace('/auth/phone-login')}
+          >
+            <Ionicons name="call-outline" size={18} color={themeColors.accentStrong} />
+            <Text style={[styles.googleBtnText, { color: themeColors.text }]}>
+              Continue with Phone (OTP)
             </Text>
           </Pressable>
         </View>
@@ -221,7 +268,9 @@ export default function SignInScreen() {
           disabled={busyMode !== null}
           onPress={() => router.replace('/auth/sign-up')}
         >
-          <Text style={styles.footerLinkText}>Don&apos;t have an account? Create Account</Text>
+          <Text style={[styles.footerLinkText, { color: themeColors.accentStrong }]}>
+            Don&apos;t have an account? Create Account
+          </Text>
         </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>

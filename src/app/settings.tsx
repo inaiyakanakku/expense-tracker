@@ -35,9 +35,15 @@ import {
   syncPendingReceiptMetadata,
 } from '../services/receiptSync';
 import {
+  exportExpensesCsv,
+  exportFullBackupJson,
+  pickAndRestoreBackupJson,
+} from '../services/exportService';
+import {
   SyncStatus,
   signOutFirebase,
   subscribeSyncStatus,
+  syncNow,
   updateUserProfile,
 } from '../services/syncService';
 import {
@@ -81,6 +87,7 @@ export default function SettingsScreen() {
   const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [upiVpa, setUpiVpa] = useState('');
   const [savingUpi, setSavingUpi] = useState(false);
+  const [dataBusy, setDataBusy] = useState<'sync' | 'json' | 'csv' | 'restore' | null>(null);
 
   useEffect(() => {
     const unsub = subscribeHouseholdInfo(setHousehold);
@@ -860,6 +867,161 @@ export default function SettingsScreen() {
             </Pressable>
           </View>
         )}
+      </View>
+
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>
+        Cloud Sync (Firebase)
+      </Text>
+      <View
+        style={[
+          styles.card,
+          shadows.card,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <View
+            style={{
+              paddingHorizontal: 10,
+              paddingVertical: 3,
+              borderRadius: 99,
+              backgroundColor: syncStatus?.isOnline ? colors.accentSoft : colors.dangerBg,
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 11,
+                fontWeight: '700',
+                color: syncStatus?.isOnline ? colors.accentStrong : colors.dangerText,
+              }}
+            >
+              {syncStatus?.isOnline ? 'Online' : 'Offline'}
+            </Text>
+          </View>
+          <Text style={[styles.helperText, { color: colors.textMuted, marginBottom: 0, flex: 1 }]}>
+            Pending changes: {syncStatus?.pendingCount ?? 0}
+            {syncStatus?.lastSyncedAt
+              ? ` · Last synced ${syncStatus.lastSyncedAt.slice(0, 16).replace('T', ' ')}`
+              : ''}
+          </Text>
+        </View>
+        {syncStatus?.lastError ? (
+          <Text style={[styles.helperText, { color: colors.dangerText }]}>
+            Last error: {syncStatus.lastError}
+          </Text>
+        ) : null}
+        <Pressable
+          style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+          disabled={dataBusy !== null || syncStatus?.isSyncing}
+          onPress={async () => {
+            setDataBusy('sync');
+            try {
+              const res = await syncNow('manual');
+              if (res.status === 'offline') {
+                setFeedback({
+                  kind: 'err',
+                  text: 'Offline — changes stay queued locally until online.',
+                });
+              } else if (res.status === 'error') {
+                setFeedback({ kind: 'err', text: res.error ?? 'Cloud sync failed.' });
+              } else if (res.status === 'synced') {
+                setFeedback({
+                  kind: 'ok',
+                  text: `Synced! Pushed ${res.pushed}, pulled ${res.pulled}.`,
+                });
+              }
+            } finally {
+              setDataBusy(null);
+            }
+          }}
+        >
+          <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
+            {syncStatus?.isSyncing || dataBusy === 'sync' ? 'Syncing...' : 'Sync Now'}
+          </Text>
+        </Pressable>
+      </View>
+
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Data &amp; Backup</Text>
+      <View
+        style={[
+          styles.card,
+          shadows.card,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <Text style={[styles.helperText, { color: colors.textMuted }]}>
+          Keep offline backups of your ledger, splits, assets, and schedules or export a CSV for spreadsheets.
+        </Text>
+        <View style={{ gap: 8 }}>
+          <Pressable
+            style={[styles.primaryBtn, { backgroundColor: colors.accent, marginTop: 0 }]}
+            disabled={dataBusy !== null}
+            onPress={async () => {
+              setDataBusy('json');
+              try {
+                await exportFullBackupJson();
+              } catch (err) {
+                setFeedback({
+                  kind: 'err',
+                  text: err instanceof Error ? err.message : 'Unable to export JSON backup.',
+                });
+              } finally {
+                setDataBusy(null);
+              }
+            }}
+          >
+            <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
+              {dataBusy === 'json' ? 'Exporting JSON...' : 'Export JSON Backup'}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.secondaryBtn, { backgroundColor: colors.surfaceTint }]}
+            disabled={dataBusy !== null}
+            onPress={async () => {
+              setDataBusy('csv');
+              try {
+                await exportExpensesCsv();
+              } catch (err) {
+                setFeedback({
+                  kind: 'err',
+                  text: err instanceof Error ? err.message : 'Unable to export CSV ledger.',
+                });
+              } finally {
+                setDataBusy(null);
+              }
+            }}
+          >
+            <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+              {dataBusy === 'csv' ? 'Exporting CSV...' : 'Export CSV Ledger'}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.secondaryBtn, { backgroundColor: colors.surfaceTint }]}
+            disabled={dataBusy !== null}
+            onPress={async () => {
+              setDataBusy('restore');
+              try {
+                const summary = await pickAndRestoreBackupJson();
+                if (!summary) return;
+                setFeedback({
+                  kind: 'ok',
+                  text: `Restored ${summary.assets} assets, ${summary.schedules} schedules, and ${summary.expenses} expenses.`,
+                });
+              } catch (err) {
+                setFeedback({
+                  kind: 'err',
+                  text: err instanceof Error ? err.message : 'Unable to restore backup file.',
+                });
+              } finally {
+                setDataBusy(null);
+              }
+            }}
+          >
+            <Text style={[styles.secondaryBtnText, { color: colors.text }]}>
+              {dataBusy === 'restore' ? 'Restoring...' : 'Restore Backup'}
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
       <Text style={[styles.sectionTitle, { color: colors.text }]}>Receipt Cloud Sync</Text>
