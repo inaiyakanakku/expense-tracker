@@ -52,7 +52,7 @@ describe('Auth screens', () => {
 
     await waitFor(() => {
       expect(signInWithEmail).toHaveBeenCalledWith('user@example.com', 'secret12');
-      expect(mockBack).toHaveBeenCalled();
+      expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
     });
 
     await fireEvent.press(screen.getByText('Continue with Google'));
@@ -86,7 +86,7 @@ describe('Auth screens', () => {
         password: 'pass1234',
         currency: 'USD',
       });
-      expect(mockBack).toHaveBeenCalled();
+      expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
     });
 
     await fireEvent.press(screen.getByText('Sign Up with Google'));

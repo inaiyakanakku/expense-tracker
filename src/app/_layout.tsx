@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Font from 'expo-font';
 import * as Notifications from 'expo-notifications';
+import { onAuthStateChanged } from 'firebase/auth';
 import { getDb } from '../db/client';
 import { seedDefaultCategories } from '../db/seed';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { getFirebaseAuth, isFirebaseConfigured } from '../services/firebaseClient';
 import { reconcileUpcomingSchedulesSweep } from '../services/reconcileSweep';
 import {
   loadSavedCurrencyPreference,
@@ -30,14 +32,22 @@ if (Platform.OS !== 'web') {
 
 export default function RootLayout() {
   const router = useRouter();
+  const segments = useSegments();
   const theme = useAppTheme();
   const [isReady, setIsReady] = useState(false);
+  const [authChecked, setAuthChecked] = useState(() => !isFirebaseConfigured());
+  const [currentUid, setCurrentUid] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const lastHandledResponseId = useRef<string | null>(null);
+  const currentUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    currentUidRef.current = currentUid;
+  }, [currentUid]);
 
   const routeFromNotificationResponse = useCallback(
     (response: Notifications.NotificationResponse | null) => {
-      if (!response) return;
+      if (!response || !currentUidRef.current) return;
 
       const identifier = response.notification.request.identifier;
       if (lastHandledResponseId.current === identifier) return;
@@ -114,6 +124,36 @@ export default function RootLayout() {
   }, [routeFromNotificationResponse]);
 
   useEffect(() => {
+    if (!isReady || !isFirebaseConfigured()) return;
+    let unsubscribe: (() => void) | null = null;
+    try {
+      unsubscribe = onAuthStateChanged(getFirebaseAuth(), (user) => {
+        currentUidRef.current = user?.uid ?? null;
+        setCurrentUid(user?.uid ?? null);
+        setAuthChecked(true);
+      });
+    } catch {
+      queueMicrotask(() => {
+        setCurrentUid(null);
+        setAuthChecked(true);
+      });
+    }
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isReady]);
+
+  useEffect(() => {
+    if (!isReady || !authChecked) return;
+    const inAuthGroup = segments[0] === 'auth';
+    if (!currentUid && !inAuthGroup) {
+      router.replace('/auth/sign-in');
+    } else if (currentUid && inAuthGroup) {
+      router.replace('/(tabs)');
+    }
+  }, [authChecked, currentUid, isReady, router, segments]);
+
+  useEffect(() => {
     if (!isReady) return;
     const stopSyncListeners = startSyncListeners();
     const appStateSub = AppState.addEventListener('change', (nextState) => {
@@ -172,7 +212,7 @@ export default function RootLayout() {
     );
   }
 
-  if (!isReady) {
+  if (!isReady || !authChecked) {
     return (
       <View style={styles.centered}>
         <View style={styles.splashLogoWrap}>
@@ -252,14 +292,18 @@ export default function RootLayout() {
         name="auth/sign-in"
         options={{
           title: 'Sign In',
-          presentation: 'modal',
+          headerShown: false,
+          gestureEnabled: false,
+          animation: 'fade',
         }}
       />
       <Stack.Screen
         name="auth/sign-up"
         options={{
           title: 'Create Account',
-          presentation: 'modal',
+          headerShown: false,
+          gestureEnabled: false,
+          animation: 'fade',
         }}
       />
       <Stack.Screen

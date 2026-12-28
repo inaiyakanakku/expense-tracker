@@ -44,11 +44,7 @@ export default function SignUpScreen() {
   const [formError, setFormError] = useState<string | null>(null);
 
   function finishAuth() {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/(tabs)/insights');
-    }
+    router.replace('/(tabs)');
   }
 
   async function handleSignUp() {
@@ -131,11 +127,33 @@ export default function SignUpScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(32, insets.bottom + 16) },
+          {
+            paddingTop: Math.max(24, insets.top + 16),
+            paddingBottom: Math.max(32, insets.bottom + 16),
+          },
         ]}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={[styles.heroCard, { backgroundColor: themeColors.heroBg }]}>
+        <View
+          style={[
+            styles.heroCard,
+            {
+              backgroundColor: themeColors.heroBg,
+              borderColor: themeColors.border,
+              borderWidth: 1,
+              paddingTop: 0,
+              overflow: 'hidden',
+            },
+          ]}
+        >
+          <View
+            style={{
+              height: 4,
+              backgroundColor: themeColors.accent,
+              marginHorizontal: -20,
+              marginBottom: 18,
+            }}
+          />
           <View style={styles.brandRow}>
             <View style={styles.logoBadge}>
               <Image
@@ -145,12 +163,14 @@ export default function SignUpScreen() {
               />
             </View>
             <View style={styles.brandTextCol}>
-              <Text style={styles.heroEyebrow}>SPENDCARE</Text>
-              <Text style={styles.heroTitle}>Get Started</Text>
+              <Text style={[styles.heroEyebrow, { color: themeColors.accentStrong }]}>
+                SPENDCARE
+              </Text>
+              <Text style={[styles.heroTitle, { color: themeColors.text }]}>Get Started</Text>
             </View>
           </View>
-          <Text style={styles.heroSub}>
-            Set your profile and preferred display currency for offline tracking and cloud sync.
+          <Text style={[styles.heroSub, { color: themeColors.textSecondary }]}>
+            Create your account to start tracking expenses, splits, EMIs, and syncing across devices.
           </Text>
         </View>
 
@@ -308,17 +328,17 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   logoBadge: {
-    width: 52,
-    height: 52,
+    width: 56,
+    height: 56,
     borderRadius: 14,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#EAF2FF',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 4,
+    overflow: 'hidden',
   },
   logoImg: {
-    width: 44,
-    height: 44,
+    width: 56,
+    height: 56,
   },
   brandTextCol: {
     flex: 1,
