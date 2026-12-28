@@ -58,9 +58,12 @@ export default function TabsLayout() {
   return (
     <Tabs
       screenOptions={{
-        headerStyle: { backgroundColor: colors.surface },
+        headerStyle: {
+          backgroundColor: colors.surface,
+          height: 64 + insets.top,
+        },
         headerTintColor: colors.text,
-        headerTitleStyle: { fontWeight: '800', fontSize: 18 },
+        headerTitleStyle: { fontWeight: '800', fontSize: 20 },
         headerShadowVisible: false,
         headerRight: () => (
           <Pressable
@@ -160,22 +163,22 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   logoBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     backgroundColor: '#EAF2FF',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 1,
+    overflow: 'hidden',
   },
   logoImg: {
-    width: 34,
-    height: 34,
+    width: 44,
+    height: 44,
   },
   brandHeaderText: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '800',
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
   },
   iconWrap: {
     width: 48,
