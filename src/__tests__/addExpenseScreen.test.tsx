@@ -32,6 +32,15 @@ jest.mock('../db/repositories/scheduleRepo', () => ({
   listActiveSchedules: jest.fn(),
 }));
 
+jest.mock('../db/repositories/splitGroupRepo', () => ({
+  listSplitGroupsWithCounts: jest.fn().mockResolvedValue([]),
+  getSplitGroupMembers: jest.fn().mockResolvedValue([]),
+}));
+
+jest.mock('../db/repositories/splitRepo', () => ({
+  getSplitByExpenseId: jest.fn().mockResolvedValue(null),
+}));
+
 jest.mock('../db/repositories/expenseRepo', () => ({
   createExpenseWithAssetSync: jest.fn().mockResolvedValue(undefined),
   updateExpenseWithScheduleRecalc: jest.fn().mockResolvedValue(undefined),

@@ -9,9 +9,19 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { getMonthlySpendSummary } from '../../db/repositories/assetRepo';
+import {
+  SplitGroupWithCounts,
+  archiveSplitGroup,
+  createSplitGroup,
+  listSplitGroupsWithCounts,
+} from '../../db/repositories/splitGroupRepo';
+import {
+  SplitListSummaryItem,
+  listSplitsSummary,
+} from '../../db/repositories/splitRepo';
 import {
   INCOME_SOURCE_OPTIONS,
   IncomeEntryRow,
@@ -57,6 +67,7 @@ type PlanSection = 'fixed' | 'income' | 'friends';
 
 export default function PlanScreen() {
   useCurrency();
+  const router = useRouter();
   const { colors, elevation } = useAppTheme();
 
   const [yearMonth, setYearMonth] = useState(() => getLocalYearMonth());
@@ -78,9 +89,20 @@ export default function PlanScreen() {
   const [bills, setBills] = useState<RecurringBillRow[]>([]);
   const [incomeEntries, setIncomeEntries] = useState<IncomeEntryRow[]>([]);
   const [receivables, setReceivables] = useState<ReceivableRow[]>([]);
+  const [splits, setSplits] = useState<SplitListSummaryItem[]>([]);
+  const [splitGroups, setSplitGroups] = useState<SplitGroupWithCounts[]>([]);
   const [showSettled, setShowSettled] = useState(false);
   const [showCompletedBills, setShowCompletedBills] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Split Group form state
+  const [showGroupForm, setShowGroupForm] = useState(false);
+  const [groupName, setGroupName] = useState('');
+  const [groupMemberName, setGroupMemberName] = useState('');
+  const [groupMemberPhone, setGroupMemberPhone] = useState('');
+  const [draftGroupMembers, setDraftGroupMembers] = useState<
+    { displayName: string; phone: string | null }[]
+  >([]);
 
   // Fixed / EMI form state
   const [showBillForm, setShowBillForm] = useState(false);
@@ -125,15 +147,18 @@ export default function PlanScreen() {
   }
 
   const loadPlan = useCallback(async () => {
-    const [incSum, spendSum, fixedSum, rSum, billRows, incRows, recRows] = await Promise.all([
-      getMonthlyIncomeTotal(yearMonth),
-      getMonthlySpendSummary(yearMonth),
-      getMonthlyFixedCommitmentTotal(),
-      getReceivableSummary(),
-      listRecurringBills(showCompletedBills),
-      listIncomeEntries(yearMonth),
-      listReceivables(showSettled),
-    ]);
+    const [incSum, spendSum, fixedSum, rSum, billRows, incRows, recRows, splitRows, groupRows] =
+      await Promise.all([
+        getMonthlyIncomeTotal(yearMonth),
+        getMonthlySpendSummary(yearMonth),
+        getMonthlyFixedCommitmentTotal(),
+        getReceivableSummary(),
+        listRecurringBills(showCompletedBills),
+        listIncomeEntries(yearMonth),
+        listReceivables(showSettled),
+        listSplitsSummary(),
+        listSplitGroupsWithCounts(false),
+      ]);
     setIncomeTotal(incSum);
     setExpenseTotal(spendSum?.total_minor ?? 0);
     setFixedTotal(fixedSum);
@@ -141,6 +166,8 @@ export default function PlanScreen() {
     setBills(billRows);
     setIncomeEntries(incRows);
     setReceivables(recRows);
+    setSplits(splitRows);
+    setSplitGroups(groupRows);
   }, [showCompletedBills, showSettled, yearMonth]);
 
   useFocusEffect(
@@ -336,6 +363,60 @@ export default function PlanScreen() {
     await loadPlan();
   }
 
+  // --- Handlers: Split Groups ---
+  function handleAddDraftGroupMember() {
+    const name = groupMemberName.trim();
+    if (!name) return;
+    setDraftGroupMembers((prev) => [
+      ...prev,
+      { displayName: name, phone: groupMemberPhone.trim() || null },
+    ]);
+    setGroupMemberName('');
+    setGroupMemberPhone('');
+  }
+
+  async function handleSaveSplitGroup() {
+    if (!groupName.trim()) {
+      Alert.alert('Group name required', 'Enter a name like Lunch Gang or Cricket Team.');
+      return;
+    }
+    try {
+      await createSplitGroup({
+        name: groupName.trim(),
+        members: draftGroupMembers,
+      });
+      setGroupName('');
+      setGroupMemberName('');
+      setGroupMemberPhone('');
+      setDraftGroupMembers([]);
+      setShowGroupForm(false);
+      await loadPlan();
+      showToast('Split group created.');
+    } catch (err) {
+      Alert.alert('Save failed', err instanceof Error ? err.message : 'Unable to create group.');
+    }
+  }
+
+  function handleArchiveGroup(group: SplitGroupWithCounts) {
+    Alert.alert(
+      'Archive Group',
+      `Archive "${group.name}"? Past splits created from this group will not be affected.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Archive',
+          style: 'destructive',
+          onPress: async () => {
+            await archiveSplitGroup(group.id);
+            await loadPlan();
+            showToast(`Archived ${group.name}.`);
+          },
+        },
+      ]
+    );
+  }
+
+  const totalSplitPendingMinor = splits.reduce((acc, s) => acc + s.pendingMinor, 0);
   const netMinor = incomeTotal - expenseTotal;
 
   return (
@@ -409,7 +490,7 @@ export default function PlanScreen() {
             Fixed/mo: {formatMoney(fixedTotal)}
           </Text>
           <Text style={[styles.heroFootText, { color: colors.textSecondary }]}>
-            To Collect: {formatMoney(recSummary.totalPendingMinor)}
+            To Collect: {formatMoney(recSummary.totalPendingMinor + totalSplitPendingMinor)}
           </Text>
         </View>
       </View>
@@ -1183,6 +1264,227 @@ export default function PlanScreen() {
               {showSettled ? 'Hide settled dues' : 'Show settled dues'}
             </Text>
           </Pressable>
+
+          {/* Active & Past Split Bills */}
+          <View style={[styles.rowBetween, { marginTop: 12 }]}>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>
+              Split Bills ({formatMoney(totalSplitPendingMinor)} pending)
+            </Text>
+            <Pressable onPress={() => router.push('/expense/add')}>
+              <Text style={[styles.actionLink, { color: colors.accentStrong }]}>
+                + Split Expense
+              </Text>
+            </Pressable>
+          </View>
+
+          {splits.length === 0 ? (
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.muted, { color: colors.textMuted }]}>
+                No split bills yet. Expand &quot;Split with others&quot; when adding an expense to split equally and track UPI settlements.
+              </Text>
+            </View>
+          ) : (
+            splits.map((s) => (
+              <Pressable
+                key={s.id}
+                onPress={() => router.push({ pathname: '/split/[id]', params: { id: s.id } })}
+                style={[
+                  styles.card,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.itemTitle, { color: colors.text }]}>{s.title}</Text>
+                    <Text style={[styles.itemSub, { color: colors.textMuted }]}>
+                      Total {formatMoney(s.total_amount_minor)} · {s.participant_count} people ·{' '}
+                      {s.paidCount} paid / {s.unpaidCount} unpaid
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: 'flex-end' }}>
+                    <Text
+                      style={[
+                        styles.incomeAmount,
+                        {
+                          color:
+                            s.pendingMinor > 0 ? colors.dangerText : colors.accentStrong,
+                        },
+                      ]}
+                    >
+                      {s.pendingMinor > 0 ? formatMoney(s.pendingMinor) : 'Settled'}
+                    </Text>
+                    {s.pendingMinor > 0 ? (
+                      <Text style={[styles.itemSub, { color: colors.textMuted }]}>pending</Text>
+                    ) : null}
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                </View>
+              </Pressable>
+            ))
+          )}
+
+          {/* Reusable Split Groups Manager */}
+          <View style={[styles.rowBetween, { marginTop: 12 }]}>
+            <Text style={[styles.sectionTitle, { color: colors.text }]}>
+              Split Groups ({splitGroups.length})
+            </Text>
+            <Pressable onPress={() => setShowGroupForm((v) => !v)}>
+              <Text style={[styles.actionLink, { color: colors.accentStrong }]}>
+                {showGroupForm ? 'Cancel' : '+ New Group'}
+              </Text>
+            </Pressable>
+          </View>
+
+          {showGroupForm ? (
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <TextInput
+                style={[
+                  styles.input,
+                  {
+                    color: colors.text,
+                    backgroundColor: colors.surfaceMuted,
+                    borderColor: colors.borderStrong,
+                  },
+                ]}
+                value={groupName}
+                onChangeText={setGroupName}
+                placeholder="Group name (e.g. Lunch Gang, Cricket Team)"
+                placeholderTextColor={colors.textMuted}
+              />
+              <View style={styles.twoCol}>
+                <TextInput
+                  style={[
+                    styles.input,
+                    styles.half,
+                    {
+                      color: colors.text,
+                      backgroundColor: colors.surfaceMuted,
+                      borderColor: colors.borderStrong,
+                    },
+                  ]}
+                  value={groupMemberName}
+                  onChangeText={setGroupMemberName}
+                  placeholder="Member name"
+                  placeholderTextColor={colors.textMuted}
+                />
+                <TextInput
+                  style={[
+                    styles.input,
+                    styles.half,
+                    {
+                      color: colors.text,
+                      backgroundColor: colors.surfaceMuted,
+                      borderColor: colors.borderStrong,
+                    },
+                  ]}
+                  value={groupMemberPhone}
+                  onChangeText={setGroupMemberPhone}
+                  placeholder="Phone (optional)"
+                  placeholderTextColor={colors.textMuted}
+                  keyboardType="phone-pad"
+                />
+              </View>
+              <Pressable
+                style={[
+                  styles.emptySecondaryBtn,
+                  {
+                    alignSelf: 'flex-start',
+                    marginBottom: 8,
+                    backgroundColor: colors.surfaceMuted,
+                    borderColor: colors.borderStrong,
+                  },
+                ]}
+                onPress={handleAddDraftGroupMember}
+              >
+                <Ionicons name="person-add-outline" size={14} color={colors.text} />
+                <Text style={[styles.secondaryBtnLabel, { color: colors.text }]}>
+                  Add Member
+                </Text>
+              </Pressable>
+
+              {draftGroupMembers.length > 0 ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                  {draftGroupMembers.map((m, idx) => (
+                    <Pressable
+                      key={`${m.displayName}_${idx}`}
+                      onPress={() =>
+                        setDraftGroupMembers((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      style={[
+                        styles.chip,
+                        {
+                          marginRight: 0,
+                          backgroundColor: colors.accentSoft,
+                          borderColor: colors.accent,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.chipText, { color: colors.accentStrong }]}>
+                        {m.displayName} ✕
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+
+              <Pressable
+                style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+                onPress={handleSaveSplitGroup}
+              >
+                <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
+                  Save Group
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {splitGroups.length === 0 ? (
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.muted, { color: colors.textMuted }]}>
+                Create reusable groups (e.g. Lunch Gang, Flatmates) to quickly pick members when splitting bills.
+              </Text>
+            </View>
+          ) : (
+            splitGroups.map((g) => (
+              <View
+                key={g.id}
+                style={[
+                  styles.card,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.itemTitle, { color: colors.text }]}>{g.name}</Text>
+                    <Text style={[styles.itemSub, { color: colors.textMuted }]}>
+                      {g.active_member_count} members · {g.app_user_count} on app · {g.guest_count} guest
+                    </Text>
+                  </View>
+                  <Pressable
+                    style={{ padding: 6 }}
+                    onPress={() => handleArchiveGroup(g)}
+                  >
+                    <Ionicons name="archive-outline" size={16} color={colors.textMuted} />
+                  </Pressable>
+                </View>
+              </View>
+            ))
+          )}
         </View>
       ) : null}
     </ScrollView>

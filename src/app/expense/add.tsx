@@ -38,14 +38,24 @@ import {
   listActiveSchedules,
 } from '../../db/repositories/scheduleRepo';
 import {
+  SplitGroupWithCounts,
+  getSplitGroupMembers,
+  listSplitGroupsWithCounts,
+} from '../../db/repositories/splitGroupRepo';
+import { getSplitByExpenseId } from '../../db/repositories/splitRepo';
+import {
   deleteAttachmentById,
   saveCompressedReceipt,
 } from '../../services/attachments';
 import { ExpenseType } from '../../types/models';
 import { getLocalDateStr } from '../../utils/dates';
 import { parseFuelLitersToMl } from '../../utils/fuelMetrics';
-import { parseRupeesToMinor } from '../../utils/money';
+import { formatMoney, parseRupeesToMinor } from '../../utils/money';
 import { parseExpenseOrWarrantyText } from '../../utils/smartParser';
+import {
+  DraftSplitParticipant,
+  calculateEqualShares,
+} from '../../utils/splitMath';
 import {
   validateAmountField,
   validateBoundedText,
@@ -65,6 +75,17 @@ const ASSET_EXPENSE_TYPES: {
 ];
 
 const PAYMENT_METHODS = ['UPI', 'Card', 'Cash', 'Bank'] as const;
+
+function createPayerSelfDraft(): DraftSplitParticipant {
+  return {
+    key: 'payer_self',
+    displayName: 'You',
+    isAppUser: true,
+    inviteStatus: 'joined',
+    isPayerSelf: true,
+    included: true,
+  };
+}
 
 export default function AddExpenseScreen() {
   const router = useRouter();
@@ -123,20 +144,36 @@ export default function AddExpenseScreen() {
   const [isLoadingEdit, setIsLoadingEdit] = useState(isEditing);
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Split with others state (collapsed by default to preserve 3-second logging)
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitGroups, setSplitGroups] = useState<SplitGroupWithCounts[]>([]);
+  const [selectedSplitGroupId, setSelectedSplitGroupId] = useState<string | null>(null);
+  const [draftParticipants, setDraftParticipants] = useState<DraftSplitParticipant[]>([
+    createPayerSelfDraft(),
+  ]);
+  const [adhocName, setAdhocName] = useState('');
+  const [adhocPhone, setAdhocPhone] = useState('');
+  const [existingSplitId, setExistingSplitId] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [catRows, assetRows, schedRows, existing] = await Promise.all([
-          listCategories(),
-          listActiveAssets(),
-          listActiveSchedules(),
-          editingExpenseId ? getExpenseById(editingExpenseId) : Promise.resolve(null),
-        ]);
+        const [catRows, assetRows, schedRows, groupRows, existing, existingSplit] =
+          await Promise.all([
+            listCategories(),
+            listActiveAssets(),
+            listActiveSchedules(),
+            listSplitGroupsWithCounts(false),
+            editingExpenseId ? getExpenseById(editingExpenseId) : Promise.resolve(null),
+            editingExpenseId ? getSplitByExpenseId(editingExpenseId) : Promise.resolve(null),
+          ]);
         if (!active) return;
         setCategories(catRows);
         setAssets(assetRows);
         setSchedules(schedRows);
+        setSplitGroups(groupRows);
+        setExistingSplitId(existingSplit?.id ?? null);
 
         if (existing) {
           setAmountInput((existing.amount_minor / 100).toString());
@@ -186,6 +223,89 @@ export default function AddExpenseScreen() {
 
   const isVehicle =
     selectedAsset?.asset_type === 'vehicle_2w' || selectedAsset?.asset_type === 'vehicle_4w';
+
+  const includedDrafts = useMemo(
+    () => draftParticipants.filter((p) => p.included && p.displayName.trim().length > 0),
+    [draftParticipants]
+  );
+
+  const parsedAmountForSplit = useMemo(
+    () => parseRupeesToMinor(amountInput),
+    [amountInput]
+  );
+
+  const liveSplitPreview = useMemo(() => {
+    if (!splitEnabled || includedDrafts.length < 2) return null;
+    if (parsedAmountForSplit == null || parsedAmountForSplit <= 0) return null;
+    try {
+      const shares = calculateEqualShares(parsedAmountForSplit, includedDrafts.length);
+      return includedDrafts.map((p, idx) => ({
+        key: p.key,
+        displayName: p.displayName,
+        isPayerSelf: Boolean(p.isPayerSelf),
+        shareMinor: shares[idx],
+      }));
+    } catch {
+      return null;
+    }
+  }, [includedDrafts, parsedAmountForSplit, splitEnabled]);
+
+  async function handleSelectSplitGroup(groupId: string | null) {
+    setSelectedSplitGroupId(groupId);
+    if (!groupId) {
+      setDraftParticipants([createPayerSelfDraft()]);
+      return;
+    }
+    try {
+      const members = await getSplitGroupMembers(groupId, false);
+      const copied: DraftSplitParticipant[] = [
+        createPayerSelfDraft(),
+        ...members.map((m) => ({
+          key: `gm_${m.id}`,
+          displayName: m.display_name,
+          phone: m.phone,
+          appUid: m.app_uid,
+          isAppUser: Boolean(m.is_app_user),
+          inviteStatus: m.invite_status,
+          included: true,
+        })),
+      ];
+      setDraftParticipants(copied);
+    } catch (err) {
+      Alert.alert(
+        'Load group failed',
+        err instanceof Error ? err.message : 'Unable to load group members.'
+      );
+    }
+  }
+
+  function handleToggleDraftParticipant(key: string) {
+    setDraftParticipants((prev) =>
+      prev.map((p) => (p.key === key && !p.isPayerSelf ? { ...p, included: !p.included } : p))
+    );
+  }
+
+  function handleAddAdhocParticipant() {
+    const trimmed = adhocName.trim();
+    if (!trimmed) {
+      setFormError('Enter a participant name to add.');
+      return;
+    }
+    setFormError(null);
+    setDraftParticipants((prev) => [
+      ...prev,
+      {
+        key: `adhoc_${Crypto.randomUUID()}`,
+        displayName: trimmed,
+        phone: adhocPhone.trim() || null,
+        isAppUser: false,
+        inviteStatus: 'not_invited',
+        included: true,
+      },
+    ]);
+    setAdhocName('');
+    setAdhocPhone('');
+  }
 
   function handleSelectAsset(assetId: string | null) {
     setSelectedAssetId(assetId);
@@ -325,6 +445,10 @@ export default function AddExpenseScreen() {
       selectedAssetId && expenseType === 'fuel' ? parseFuelLitersToMl(fuelLitersInput) : null;
 
     const expenseId = editingExpenseId ?? Crypto.randomUUID();
+    const categoryName =
+      categories.find((c) => c.id === selectedCategoryId)?.name ?? 'Shared Expense';
+    const shouldCreateSplit = !isEditing && splitEnabled;
+
     const payload = {
       id: expenseId,
       categoryId: selectedCategoryId,
@@ -338,6 +462,13 @@ export default function AddExpenseScreen() {
       fuelLitersMl: parsedFuelLitersMl,
       notes: notes.trim() || null,
       allowLowerOdometer,
+      split: shouldCreateSplit
+        ? {
+            groupId: selectedSplitGroupId,
+            title: notes.trim() || categoryName,
+            participants: draftParticipants,
+          }
+        : null,
     };
 
     if (isEditing) {
@@ -390,6 +521,13 @@ export default function AddExpenseScreen() {
     if (odoErr) {
       setFormError(odoErr);
       Alert.alert('Invalid odometer', odoErr);
+      return;
+    }
+
+    if (!isEditing && splitEnabled && includedDrafts.length < 2) {
+      const splitErr = 'Select or add at least 2 participants (including You) to split this expense.';
+      setFormError(splitErr);
+      Alert.alert('Split participants', splitErr);
       return;
     }
 
@@ -691,6 +829,258 @@ export default function AddExpenseScreen() {
             )}
           </View>
         )}
+
+        {isEditing && existingSplitId ? (
+          <Pressable
+            style={[
+              styles.smartBox,
+              {
+                backgroundColor: themeColors.accentSoft,
+                borderColor: themeColors.accent,
+                marginBottom: 14,
+              },
+            ]}
+            onPress={() =>
+              router.push({ pathname: '/split/[id]', params: { id: existingSplitId } })
+            }
+          >
+            <View style={styles.smartToggleRow}>
+              <Ionicons name="people-outline" size={16} color={themeColors.accentStrong} />
+              <Text style={[styles.smartToggleText, { color: themeColors.accentStrong }]}>
+                View Split Details & Settlements
+              </Text>
+              <Ionicons name="chevron-forward" size={16} color={themeColors.accentStrong} />
+            </View>
+          </Pressable>
+        ) : null}
+
+        {!isEditing ? (
+          <View
+            style={[
+              styles.smartBox,
+              { backgroundColor: themeColors.surface, borderColor: themeColors.border, marginBottom: 14 },
+            ]}
+          >
+            <Pressable
+              style={styles.smartToggleRow}
+              onPress={() => setSplitEnabled((prev) => !prev)}
+            >
+              <Ionicons name="people-outline" size={16} color={themeColors.accentStrong} />
+              <Text style={[styles.smartToggleText, { color: themeColors.text }]}>
+                Split with others{splitEnabled && includedDrafts.length >= 2 ? ` (${includedDrafts.length})` : ''}
+              </Text>
+              <Ionicons
+                name={splitEnabled ? 'chevron-up' : 'chevron-down'}
+                size={16}
+                color={themeColors.textMuted}
+              />
+            </Pressable>
+
+            {splitEnabled ? (
+              <View style={styles.smartBody}>
+                {splitGroups.length > 0 ? (
+                  <>
+                    <Text style={[styles.subLabel, { color: themeColors.textSecondary, marginTop: 2 }]}>
+                      Saved Group (Optional)
+                    </Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                      <Pressable
+                        onPress={() => void handleSelectSplitGroup(null)}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor:
+                              selectedSplitGroupId === null
+                                ? themeColors.heroBg
+                                : themeColors.surfaceMuted,
+                            borderColor:
+                              selectedSplitGroupId === null
+                                ? themeColors.accent
+                                : themeColors.borderStrong,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.chipText,
+                            {
+                              color:
+                                selectedSplitGroupId === null
+                                  ? themeColors.textOnDark
+                                  : themeColors.text,
+                            },
+                          ]}
+                        >
+                          Ad-hoc
+                        </Text>
+                      </Pressable>
+                      {splitGroups.map((g) => {
+                        const active = selectedSplitGroupId === g.id;
+                        return (
+                          <Pressable
+                            key={g.id}
+                            onPress={() => void handleSelectSplitGroup(g.id)}
+                            style={[
+                              styles.chip,
+                              {
+                                backgroundColor: active
+                                  ? themeColors.heroBg
+                                  : themeColors.surfaceMuted,
+                                borderColor: active
+                                  ? themeColors.accent
+                                  : themeColors.borderStrong,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.chipText,
+                                {
+                                  color: active ? themeColors.textOnDark : themeColors.text,
+                                },
+                              ]}
+                            >
+                              {g.name} ({g.active_member_count})
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  </>
+                ) : null}
+
+                <Text style={[styles.subLabel, { color: themeColors.textSecondary, marginTop: 4 }]}>
+                  Add Participant
+                </Text>
+                <View style={styles.newCategoryRow}>
+                  <TextInput
+                    style={[
+                      styles.textInput,
+                      {
+                        flex: 1.2,
+                        backgroundColor: themeColors.surfaceMuted,
+                        borderColor: themeColors.borderStrong,
+                        color: themeColors.text,
+                      },
+                    ]}
+                    value={adhocName}
+                    onChangeText={setAdhocName}
+                    placeholder="Name"
+                    placeholderTextColor={themeColors.textMuted}
+                  />
+                  <TextInput
+                    style={[
+                      styles.textInput,
+                      {
+                        flex: 1,
+                        backgroundColor: themeColors.surfaceMuted,
+                        borderColor: themeColors.borderStrong,
+                        color: themeColors.text,
+                      },
+                    ]}
+                    value={adhocPhone}
+                    onChangeText={setAdhocPhone}
+                    placeholder="Phone (opt)"
+                    placeholderTextColor={themeColors.textMuted}
+                    keyboardType="phone-pad"
+                  />
+                  <Pressable
+                    style={[styles.newCategoryBtn, { backgroundColor: themeColors.accent }]}
+                    onPress={handleAddAdhocParticipant}
+                  >
+                    <Text style={[styles.newCategoryBtnText, { color: themeColors.textOnDark }]}>
+                      Add
+                    </Text>
+                  </Pressable>
+                </View>
+
+                <Text style={[styles.subLabel, { color: themeColors.textSecondary, marginTop: 0 }]}>
+                  Include / Exclude for this bill ({includedDrafts.length} included)
+                </Text>
+                <View style={styles.wrapRow}>
+                  {draftParticipants.map((p) => {
+                    const isSelf = Boolean(p.isPayerSelf);
+                    const active = p.included;
+                    return (
+                      <Pressable
+                        key={p.key}
+                        disabled={isSelf}
+                        onPress={() => handleToggleDraftParticipant(p.key)}
+                        style={[
+                          styles.chip,
+                          {
+                            marginRight: 0,
+                            backgroundColor: active
+                              ? themeColors.accentSoft
+                              : themeColors.surfaceMuted,
+                            borderColor: active
+                              ? themeColors.accent
+                              : themeColors.borderStrong,
+                            opacity: active ? 1 : 0.6,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.chipText,
+                            {
+                              color: active
+                                ? themeColors.accentStrong
+                                : themeColors.textMuted,
+                              fontWeight: active ? '700' : '500',
+                            },
+                          ]}
+                        >
+                          {active ? '✓ ' : '✕ '}
+                          {p.displayName}
+                          {isSelf ? ' (Payer)' : p.isAppUser ? '' : ' · Guest'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {liveSplitPreview ? (
+                  <View
+                    style={[
+                      styles.splitPreviewBox,
+                      {
+                        backgroundColor: themeColors.surfaceMuted,
+                        borderColor: themeColors.border,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.subLabel, { color: themeColors.text, marginTop: 0 }]}>
+                      Equal Share Preview
+                    </Text>
+                    {liveSplitPreview.map((row) => (
+                      <View key={row.key} style={styles.splitPreviewRow}>
+                        <Text style={[styles.splitPreviewName, { color: themeColors.text }]}>
+                          {row.displayName}
+                          {row.isPayerSelf ? ' (You)' : ''}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.splitPreviewAmt,
+                            { color: themeColors.accentStrong },
+                          ]}
+                        >
+                          {formatMoney(row.shareMinor)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <Text style={[styles.smartSummary, { color: themeColors.textMuted }]}>
+                    {includedDrafts.length < 2
+                      ? 'Include at least 2 participants to preview equal shares.'
+                      : 'Enter an amount above to preview exact shares.'}
+                  </Text>
+                )}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
 
         <View
           style={[
@@ -1057,5 +1447,25 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.accentStrong,
     fontWeight: '600',
+  },
+  splitPreviewBox: {
+    borderWidth: 1,
+    borderRadius: radii.sm,
+    padding: 10,
+    gap: 4,
+  },
+  splitPreviewRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  splitPreviewName: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  splitPreviewAmt: {
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: [...tabularNums],
   },
 });

@@ -8,9 +8,18 @@ import { ExpenseType, ScheduleKind } from '../../types/models';
 import { isValidIsoDate } from '../../utils/dates';
 import { syncScheduleNotificationsById } from './scheduleRepo';
 import {
+  createSplitForExpenseInTx,
   deleteSplitLinkedRepaymentsForExpense,
   syncSplitTotalForExpenseEdit,
 } from './splitRepo';
+import type { DraftSplitParticipant } from '../../utils/splitMath';
+
+export interface SaveExpenseSplitInput {
+  groupId?: string | null;
+  payerUid?: string | null;
+  title: string;
+  participants: DraftSplitParticipant[];
+}
 
 export interface SaveExpenseInput {
   id: string;
@@ -26,6 +35,7 @@ export interface SaveExpenseInput {
   merchantName?: string | null;
   notes?: string | null;
   allowLowerOdometer?: boolean;
+  split?: SaveExpenseSplitInput | null;
 }
 
 export interface EditableExpenseRecord {
@@ -275,6 +285,21 @@ export async function createExpenseWithAssetSync(
       ]
     );
     await enqueueSyncOutbox(db, 'expenses', input.id, 'upsert', nowIso);
+
+    if (input.split) {
+      await createSplitForExpenseInTx(
+        db,
+        {
+          expenseId: input.id,
+          groupId: input.split.groupId ?? null,
+          payerUid: input.split.payerUid ?? null,
+          title: input.split.title,
+          totalAmountMinor: input.amountMinor,
+          participants: input.split.participants,
+        },
+        nowIso
+      );
+    }
 
     if (input.assetId && input.odometerKm != null) {
       if (input.allowLowerOdometer) {

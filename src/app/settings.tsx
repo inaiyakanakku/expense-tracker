@@ -46,6 +46,7 @@ import {
   ThemePresetId,
 } from '../theme/presets';
 import { saveThemePresetPreference } from '../services/themePreference';
+import { getProfileUpiVpa, setProfileUpiVpa } from '../services/upiPreferences';
 import { ThemeMode, pageContentLayout, radii, shadows, spacing } from '../theme/tokens';
 import { validateAmountField, validateBoundedText, validateMobile } from '../utils/validation';
 
@@ -78,6 +79,8 @@ export default function SettingsScreen() {
   const [budgetInput, setBudgetInput] = useState('');
   const [savingBudget, setSavingBudget] = useState(false);
   const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [upiVpa, setUpiVpa] = useState('');
+  const [savingUpi, setSavingUpi] = useState(false);
 
   useEffect(() => {
     const unsub = subscribeHouseholdInfo(setHousehold);
@@ -85,6 +88,11 @@ export default function SettingsScreen() {
     getMonthlyBudgetMinor()
       .then((minor) => {
         if (minor != null) setBudgetInput((minor / 100).toString());
+      })
+      .catch(() => {});
+    getProfileUpiVpa()
+      .then((vpa) => {
+        if (vpa) setUpiVpa(vpa);
       })
       .catch(() => {});
     return unsub;
@@ -112,6 +120,26 @@ export default function SettingsScreen() {
     }, 4000);
     return () => clearTimeout(timer);
   }, [feedback]);
+
+  async function handleSaveUpiVpa() {
+    setFeedback(null);
+    setSavingUpi(true);
+    try {
+      const saved = await setProfileUpiVpa(upiVpa);
+      setUpiVpa(saved ?? '');
+      setFeedback({
+        kind: 'ok',
+        text: saved ? `Default UPI ID saved (${saved}).` : 'Default UPI ID cleared.',
+      });
+    } catch (err) {
+      setFeedback({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Unable to save UPI ID.',
+      });
+    } finally {
+      setSavingUpi(false);
+    }
+  }
 
   async function handleSaveBudget() {
     setFeedback(null);
@@ -668,6 +696,44 @@ export default function SettingsScreen() {
         >
           <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
             {saving ? 'Saving...' : 'Save Settings'}
+          </Text>
+        </Pressable>
+      </View>
+
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>Default UPI ID (VPA)</Text>
+      <View
+        style={[
+          styles.card,
+          shadows.card,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <Text style={[styles.helperText, { color: colors.textMuted }]}>
+          Used to generate UPI payment links and QR invites when splitting bills (INR).
+        </Text>
+        <TextInput
+          style={[
+            styles.input,
+            {
+              color: colors.text,
+              backgroundColor: colors.surfaceMuted,
+              borderColor: colors.borderStrong,
+            },
+          ]}
+          value={upiVpa}
+          onChangeText={setUpiVpa}
+          placeholder="e.g. yourname@okhdfcbank"
+          placeholderTextColor={colors.textMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <Pressable
+          style={[styles.primaryBtn, { backgroundColor: colors.accent }]}
+          disabled={savingUpi}
+          onPress={handleSaveUpiVpa}
+        >
+          <Text style={[styles.primaryBtnText, { color: colors.textOnDark }]}>
+            {savingUpi ? 'Saving...' : 'Save UPI ID'}
           </Text>
         </Pressable>
       </View>
