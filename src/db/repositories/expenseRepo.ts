@@ -7,6 +7,10 @@ import { scheduleBackgroundSync } from '../../services/syncService';
 import { ExpenseType, ScheduleKind } from '../../types/models';
 import { isValidIsoDate } from '../../utils/dates';
 import { syncScheduleNotificationsById } from './scheduleRepo';
+import {
+  deleteSplitLinkedRepaymentsForExpense,
+  syncSplitTotalForExpenseEdit,
+} from './splitRepo';
 
 export interface SaveExpenseInput {
   id: string;
@@ -430,6 +434,8 @@ export async function updateExpenseWithScheduleRecalc(
     );
     await enqueueSyncOutbox(db, 'expenses', input.id, 'upsert', nowIso);
 
+    await syncSplitTotalForExpenseEdit(db, input.id, input.amountMinor, nowIso);
+
     if (input.assetId && input.odometerKm != null) {
       if (input.allowLowerOdometer) {
         await db.runAsync(
@@ -495,6 +501,8 @@ export async function deleteExpenseWithScheduleRecalc(
       [expenseId]
     );
     attachmentUris = attachments.map((a) => a.local_uri);
+
+    await deleteSplitLinkedRepaymentsForExpense(db, expenseId, nowIso);
 
     await db.runAsync(`DELETE FROM expenses WHERE id = ?`, [expenseId]);
     await enqueueSyncOutbox(db, 'expenses', expenseId, 'delete', nowIso);

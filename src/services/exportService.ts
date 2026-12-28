@@ -38,6 +38,10 @@ export interface BackupPayloadV1 {
     schedules: Record<string, unknown>[];
     expenses: Record<string, unknown>[];
     attachments: Record<string, unknown>[];
+    splitGroups?: Record<string, unknown>[];
+    splitGroupMembers?: Record<string, unknown>[];
+    splits?: Record<string, unknown>[];
+    splitParticipants?: Record<string, unknown>[];
   };
 }
 
@@ -69,7 +73,17 @@ export function validateBackupPayload(parsed: unknown): BackupPayloadV1 {
 
 export async function exportFullBackupJson(): Promise<string> {
   const db = await getDb();
-  const [categories, assets, schedules, expenses, attachments] = await Promise.all([
+  const [
+    categories,
+    assets,
+    schedules,
+    expenses,
+    attachments,
+    splitGroups,
+    splitGroupMembers,
+    splits,
+    splitParticipants,
+  ] = await Promise.all([
     db.getAllAsync<Record<string, unknown>>('SELECT * FROM categories'),
     db.getAllAsync<Record<string, unknown>>('SELECT * FROM assets'),
     db.getAllAsync<Record<string, unknown>>('SELECT * FROM maintenance_schedules'),
@@ -77,6 +91,10 @@ export async function exportFullBackupJson(): Promise<string> {
       'SELECT * FROM expenses ORDER BY expense_date DESC'
     ),
     db.getAllAsync<Record<string, unknown>>('SELECT * FROM expense_attachments'),
+    db.getAllAsync<Record<string, unknown>>('SELECT * FROM split_groups'),
+    db.getAllAsync<Record<string, unknown>>('SELECT * FROM split_group_members'),
+    db.getAllAsync<Record<string, unknown>>('SELECT * FROM expense_splits'),
+    db.getAllAsync<Record<string, unknown>>('SELECT * FROM split_participants'),
   ]);
 
   const payload: BackupPayloadV1 = {
@@ -89,6 +107,10 @@ export async function exportFullBackupJson(): Promise<string> {
       schedules,
       expenses,
       attachments,
+      splitGroups,
+      splitGroupMembers,
+      splits,
+      splitParticipants,
     },
   };
 
@@ -329,6 +351,103 @@ export async function restoreBackupFromJsonString(
           String(att.created_at ?? nowIso),
         ]
       );
+    }
+
+    // Optional v6 split tables restored in FK order (preserves v1 backup compatibility)
+    for (const g of payload.data.splitGroups ?? []) {
+      const groupId = String(g.id);
+      const createdAt = String(g.created_at ?? nowIso);
+      const updatedAt = g.updated_at != null ? String(g.updated_at) : createdAt;
+      await db.runAsync(
+        `INSERT OR REPLACE INTO split_groups (
+          id, name, icon, default_currency, is_archived, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          groupId,
+          String(g.name ?? 'Group'),
+          g.icon != null ? String(g.icon) : null,
+          String(g.default_currency ?? 'INR'),
+          Number(g.is_archived ?? 0),
+          createdAt,
+          updatedAt,
+        ]
+      );
+      await enqueueSyncOutbox(db, 'splitGroups', groupId, 'upsert', updatedAt);
+    }
+
+    for (const m of payload.data.splitGroupMembers ?? []) {
+      const memberId = String(m.id);
+      const updatedAt = m.updated_at != null ? String(m.updated_at) : nowIso;
+      await db.runAsync(
+        `INSERT OR REPLACE INTO split_group_members (
+          id, group_id, display_name, phone, app_uid, is_app_user, invite_status, is_active, sort_order, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          memberId,
+          String(m.group_id),
+          String(m.display_name ?? 'Member'),
+          m.phone != null ? String(m.phone) : null,
+          m.app_uid != null ? String(m.app_uid) : null,
+          Number(m.is_app_user ?? 0),
+          String(m.invite_status ?? 'not_invited'),
+          Number(m.is_active ?? 1),
+          Number(m.sort_order ?? 0),
+          updatedAt,
+        ]
+      );
+      await enqueueSyncOutbox(db, 'splitGroupMembers', memberId, 'upsert', updatedAt);
+    }
+
+    for (const sp of payload.data.splits ?? []) {
+      const splitId = String(sp.id);
+      const createdAt = String(sp.created_at ?? nowIso);
+      const updatedAt = sp.updated_at != null ? String(sp.updated_at) : createdAt;
+      await db.runAsync(
+        `INSERT OR REPLACE INTO expense_splits (
+          id, expense_id, group_id, payer_uid, title, total_amount_minor, split_method, participant_count, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          splitId,
+          String(sp.expense_id),
+          sp.group_id != null ? String(sp.group_id) : null,
+          sp.payer_uid != null ? String(sp.payer_uid) : null,
+          String(sp.title ?? 'Split'),
+          Number(sp.total_amount_minor ?? 0),
+          String(sp.split_method ?? 'equal'),
+          Number(sp.participant_count ?? 0),
+          createdAt,
+          updatedAt,
+        ]
+      );
+      await enqueueSyncOutbox(db, 'splits', splitId, 'upsert', updatedAt);
+    }
+
+    for (const pt of payload.data.splitParticipants ?? []) {
+      const partId = String(pt.id);
+      const updatedAt = pt.updated_at != null ? String(pt.updated_at) : nowIso;
+      await db.runAsync(
+        `INSERT OR REPLACE INTO split_participants (
+          id, split_id, display_name, phone, app_uid, is_app_user, invite_status,
+          share_minor, paid_minor, settlement_status, payment_method, paid_on, linked_income_id, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          partId,
+          String(pt.split_id),
+          String(pt.display_name ?? 'Participant'),
+          pt.phone != null ? String(pt.phone) : null,
+          pt.app_uid != null ? String(pt.app_uid) : null,
+          Number(pt.is_app_user ?? 0),
+          String(pt.invite_status ?? 'not_invited'),
+          Number(pt.share_minor ?? 0),
+          Number(pt.paid_minor ?? 0),
+          String(pt.settlement_status ?? 'unpaid'),
+          pt.payment_method != null ? String(pt.payment_method) : null,
+          pt.paid_on != null ? String(pt.paid_on) : null,
+          pt.linked_income_id != null ? String(pt.linked_income_id) : null,
+          updatedAt,
+        ]
+      );
+      await enqueueSyncOutbox(db, 'splitParticipants', partId, 'upsert', updatedAt);
     }
   });
 

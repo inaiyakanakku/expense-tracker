@@ -99,6 +99,81 @@ rules_version = '2';
 //     - createdAt: string (required, ISO 8601 timestamp, immutable)
 //     - updatedAt: string (required, ISO 8601 timestamp)
 //
+// Collection: /users/{userId}/splitGroups/{groupId}
+// Document ID: groupId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == groupId, 1-128 chars, immutable)
+//     - name: string (required, 1-120 chars)
+//     - icon: string | null (optional/nullable, 0-100 chars)
+//     - defaultCurrency: string | null (optional/nullable, in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'])
+//     - isArchived: bool (required)
+//     - createdAt: string (required, ISO 8601 timestamp, immutable)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
+//
+// Collection: /users/{userId}/splitGroupMembers/{memberId}
+// Document ID: memberId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == memberId, 1-128 chars, immutable)
+//     - groupId: string (required, 1-128 chars, immutable)
+//     - displayName: string (required, 1-120 chars)
+//     - phone: string | null (optional/nullable, 0-40 chars)
+//     - appUid: string | null (optional/nullable, 1-128 chars)
+//     - isAppUser: bool (required)
+//     - inviteStatus: string (required, in ['joined', 'invited', 'not_invited', 'declined'])
+//     - isActive: bool (required)
+//     - sortOrder: int (required, 0-10000)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
+//
+// Collection: /users/{userId}/splits/{splitId}
+// Document ID: splitId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == splitId, 1-128 chars, immutable)
+//     - expenseId: string (required, 1-128 chars)
+//     - groupId: string | null (optional/nullable, 1-128 chars)
+//     - payerUid: string | null (optional/nullable, 1-128 chars)
+//     - title: string (required, 1-150 chars)
+//     - totalAmountMinor: int (required, > 0 when not soft-deleted, >= 0 when deletedAt is string)
+//     - splitMethod: string (required, 1-32 chars)
+//     - participantCount: int (required, 1-500)
+//     - createdAt: string (required, ISO 8601 timestamp, immutable)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
+//
+// Collection: /users/{userId}/splitParticipants/{participantId}
+// Document ID: participantId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == participantId, 1-128 chars, immutable)
+//     - splitId: string (required, 1-128 chars, immutable)
+//     - displayName: string (required, 1-120 chars)
+//     - phone: string | null (optional/nullable, 0-40 chars)
+//     - appUid: string | null (optional/nullable, 1-128 chars)
+//     - isAppUser: bool (required)
+//     - inviteStatus: string (required, in ['joined', 'invited', 'not_invited', 'declined'])
+//     - shareMinor: int (required, 0-1000000000000)
+//     - paidMinor: int (required, 0-1000000000000)
+//     - settlementStatus: string (required, in ['unpaid', 'paid', 'payer_self'])
+//     - paymentMethod: string | null (optional/nullable, 0-64 chars)
+//     - paidOn: string | null (optional/nullable, YYYY-MM-DD)
+//     - linkedIncomeId: string | null (optional/nullable, 1-128 chars)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
+//
+// Collection: /users/{userId}/incomeEntries/{incomeId}
+// Document ID: incomeId (must match data.id, immutable)
+//   Fields:
+//     - id: string (required, == incomeId, 1-128 chars, immutable)
+//     - sourceName: string (required, 1-150 chars)
+//     - sourceType: string (required, in ['salary', 'freelance', 'investment', 'friend_repayment', 'other'])
+//     - amountMinor: int (required, > 0 when not soft-deleted, >= 0 when deletedAt is string)
+//     - receivedDate: string (required, YYYY-MM-DD)
+//     - linkedReceivableId: string | null (optional/nullable, 1-128 chars)
+//     - notes: string | null (optional/nullable, 0-1000 chars)
+//     - createdAt: string (required, ISO 8601 timestamp, immutable)
+//     - updatedAt: string (required, ISO 8601 timestamp)
+//     - deletedAt: string | null (optional/nullable, ISO 8601 timestamp)
+//
 // Collection: /households/{inviteCode}
 // Document ID: inviteCode (must match data.inviteCode, immutable)
 //   Fields:
@@ -198,6 +273,16 @@ service cloud.firestore {
     function isAssetIdImmutable() {
       return !('assetId' in resource.data) ||
         ('assetId' in request.resource.data && request.resource.data.assetId == resource.data.assetId);
+    }
+
+    function isGroupIdImmutable() {
+      return !('groupId' in resource.data) ||
+        ('groupId' in request.resource.data && request.resource.data.groupId == resource.data.groupId);
+    }
+
+    function isSplitIdImmutable() {
+      return !('splitId' in resource.data) ||
+        ('splitId' in request.resource.data && request.resource.data.splitId == resource.data.splitId);
     }
 
     function isValidTombstone(data, docId) {
@@ -353,6 +438,125 @@ service cloud.firestore {
         isIsoTimestamp(data.updatedAt);
     }
 
+    function isValidSplitGroup(data, groupId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'name', 'icon', 'defaultCurrency', 'isArchived',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ]) &&
+        hasRequiredFields(data, ['id', 'name', 'isArchived', 'createdAt', 'updatedAt']) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == groupId &&
+        isBoundedString(data.name, 1, 120) &&
+        hasNullableString(data, 'icon', 0, 100) &&
+        (!('defaultCurrency' in data) || data.defaultCurrency == null ||
+          (data.defaultCurrency is string && data.defaultCurrency in ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD'])) &&
+        data.isArchived is bool &&
+        isIsoTimestamp(data.createdAt) &&
+        isIsoTimestamp(data.updatedAt) &&
+        hasNullableIsoTimestamp(data, 'deletedAt');
+    }
+
+    function isValidSplitGroupMember(data, memberId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'groupId', 'displayName', 'phone', 'appUid',
+          'isAppUser', 'inviteStatus', 'isActive', 'sortOrder',
+          'updatedAt', 'deletedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'groupId', 'displayName', 'isAppUser', 'inviteStatus',
+          'isActive', 'sortOrder', 'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == memberId &&
+        isBoundedString(data.groupId, 1, 128) &&
+        isBoundedString(data.displayName, 1, 120) &&
+        hasNullableString(data, 'phone', 0, 40) &&
+        hasNullableString(data, 'appUid', 1, 128) &&
+        data.isAppUser is bool &&
+        data.inviteStatus in ['joined', 'invited', 'not_invited', 'declined'] &&
+        data.isActive is bool &&
+        isBoundedInt(data.sortOrder, 0, 10000) &&
+        isIsoTimestamp(data.updatedAt) &&
+        hasNullableIsoTimestamp(data, 'deletedAt');
+    }
+
+    function isValidSplit(data, splitId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'expenseId', 'groupId', 'payerUid', 'title',
+          'totalAmountMinor', 'splitMethod', 'participantCount',
+          'createdAt', 'updatedAt', 'deletedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'expenseId', 'title', 'totalAmountMinor',
+          'splitMethod', 'participantCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == splitId &&
+        isBoundedString(data.expenseId, 1, 128) &&
+        hasNullableString(data, 'groupId', 1, 128) &&
+        hasNullableString(data, 'payerUid', 1, 128) &&
+        isBoundedString(data.title, 1, 150) &&
+        isBoundedInt(data.totalAmountMinor, 0, 1000000000000) &&
+        (data.totalAmountMinor > 0 || isSoftDeleted(data)) &&
+        isBoundedString(data.splitMethod, 1, 32) &&
+        isBoundedInt(data.participantCount, 1, 500) &&
+        isIsoTimestamp(data.createdAt) &&
+        isIsoTimestamp(data.updatedAt) &&
+        hasNullableIsoTimestamp(data, 'deletedAt');
+    }
+
+    function isValidSplitParticipant(data, participantId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'splitId', 'displayName', 'phone', 'appUid',
+          'isAppUser', 'inviteStatus', 'shareMinor', 'paidMinor',
+          'settlementStatus', 'paymentMethod', 'paidOn', 'linkedIncomeId',
+          'updatedAt', 'deletedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'splitId', 'displayName', 'isAppUser', 'inviteStatus',
+          'shareMinor', 'paidMinor', 'settlementStatus', 'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == participantId &&
+        isBoundedString(data.splitId, 1, 128) &&
+        isBoundedString(data.displayName, 1, 120) &&
+        hasNullableString(data, 'phone', 0, 40) &&
+        hasNullableString(data, 'appUid', 1, 128) &&
+        data.isAppUser is bool &&
+        data.inviteStatus in ['joined', 'invited', 'not_invited', 'declined'] &&
+        isBoundedInt(data.shareMinor, 0, 1000000000000) &&
+        isBoundedInt(data.paidMinor, 0, 1000000000000) &&
+        data.settlementStatus in ['unpaid', 'paid', 'payer_self'] &&
+        hasNullableString(data, 'paymentMethod', 0, 64) &&
+        hasNullableIsoDate(data, 'paidOn') &&
+        hasNullableString(data, 'linkedIncomeId', 1, 128) &&
+        isIsoTimestamp(data.updatedAt) &&
+        hasNullableIsoTimestamp(data, 'deletedAt');
+    }
+
+    function isValidIncomeEntry(data, incomeId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'sourceName', 'sourceType', 'amountMinor', 'receivedDate',
+          'linkedReceivableId', 'notes', 'createdAt', 'updatedAt', 'deletedAt'
+        ]) &&
+        hasRequiredFields(data, [
+          'id', 'sourceName', 'sourceType', 'amountMinor',
+          'receivedDate', 'createdAt', 'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == incomeId &&
+        isBoundedString(data.sourceName, 1, 150) &&
+        data.sourceType in ['salary', 'freelance', 'investment', 'friend_repayment', 'other'] &&
+        isBoundedInt(data.amountMinor, 0, 1000000000000) &&
+        (data.amountMinor > 0 || isSoftDeleted(data)) &&
+        isIsoDate(data.receivedDate) &&
+        hasNullableString(data, 'linkedReceivableId', 1, 128) &&
+        hasNullableString(data, 'notes', 0, 1000) &&
+        isIsoTimestamp(data.createdAt) &&
+        isIsoTimestamp(data.updatedAt) &&
+        hasNullableIsoTimestamp(data, 'deletedAt');
+    }
+
     function isValidHousehold(data, inviteCode) {
       return hasOnlyAllowedFields(data, [
           'id', 'name', 'inviteCode', 'ownerUid', 'memberUids', 'updatedAt'
@@ -469,6 +673,81 @@ service cloud.firestore {
           areImmutableFieldsUnchanged(['id']) &&
           isCreatedAtImmutable() &&
           isValidAttachment(request.resource.data, attachmentId);
+        allow delete: if isOwner(userId);
+      }
+
+      match /splitGroups/{groupId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          isValidSplitGroup(request.resource.data, groupId) ||
+          isValidTombstone(request.resource.data, groupId)
+        );
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          (
+            (isValidSplitGroup(request.resource.data, groupId) && isCreatedAtImmutable()) ||
+            isValidTombstone(request.resource.data, groupId)
+          );
+        allow delete: if isOwner(userId);
+      }
+
+      match /splitGroupMembers/{memberId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          isValidSplitGroupMember(request.resource.data, memberId) ||
+          isValidTombstone(request.resource.data, memberId)
+        );
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          (
+            (isValidSplitGroupMember(request.resource.data, memberId) && isGroupIdImmutable()) ||
+            isValidTombstone(request.resource.data, memberId)
+          );
+        allow delete: if isOwner(userId);
+      }
+
+      match /splits/{splitId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          isValidSplit(request.resource.data, splitId) ||
+          isValidTombstone(request.resource.data, splitId)
+        );
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          (
+            (isValidSplit(request.resource.data, splitId) && isCreatedAtImmutable()) ||
+            isValidTombstone(request.resource.data, splitId)
+          );
+        allow delete: if isOwner(userId);
+      }
+
+      match /splitParticipants/{participantId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          isValidSplitParticipant(request.resource.data, participantId) ||
+          isValidTombstone(request.resource.data, participantId)
+        );
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          (
+            (isValidSplitParticipant(request.resource.data, participantId) && isSplitIdImmutable()) ||
+            isValidTombstone(request.resource.data, participantId)
+          );
+        allow delete: if isOwner(userId);
+      }
+
+      match /incomeEntries/{incomeId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && (
+          isValidIncomeEntry(request.resource.data, incomeId) ||
+          isValidTombstone(request.resource.data, incomeId)
+        );
+        allow update: if isOwner(userId) &&
+          areImmutableFieldsUnchanged(['id']) &&
+          (
+            (isValidIncomeEntry(request.resource.data, incomeId) && isCreatedAtImmutable()) ||
+            isValidTombstone(request.resource.data, incomeId)
+          );
         allow delete: if isOwner(userId);
       }
     }

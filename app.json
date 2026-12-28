@@ -12,7 +12,15 @@
       "bundleIdentifier": "com.inaiyakanakku.expensetracker",
       "infoPlist": {
         "NSCameraUsageDescription": "Capture photos of service invoices, fuel bills, and purchase receipts.",
-        "NSPhotoLibraryUsageDescription": "Attach existing bill or warranty photos from your library."
+        "NSPhotoLibraryUsageDescription": "Attach existing bill or warranty photos from your library.",
+        "LSApplicationQueriesSchemes": [
+          "tez",
+          "phonepe",
+          "paytmmp",
+          "credpay",
+          "bhim",
+          "upi"
+        ]
       }
     },
     "android": {
@@ -49,6 +57,7 @@
       "expo-sqlite",
       "expo-sharing",
       "expo-notifications",
+      "./plugins/withAndroidUpiQueries",
       [
         "@react-native-google-signin/google-signin",
         {

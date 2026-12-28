@@ -5,7 +5,12 @@ export type SyncEntityType =
   | 'assets'
   | 'schedules'
   | 'expenses'
-  | 'attachments';
+  | 'attachments'
+  | 'splitGroups'
+  | 'splitGroupMembers'
+  | 'splits'
+  | 'splitParticipants'
+  | 'incomeEntries';
 export type SyncOperation = 'upsert' | 'delete';
 
 /**

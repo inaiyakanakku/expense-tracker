@@ -30,7 +30,7 @@
 
 ---
 
-## 3. Database Schema Contracts (`PRAGMA user_version = 5`)
+## 3. Database Schema Contracts (`PRAGMA user_version = 6`)
 Defined in `src/db/client.ts`:
 - `categories`: `id` (TEXT PK), `name` (TEXT), `icon` (TEXT), `is_system` (INTEGER 0/1), `updated_at` (TEXT).
 - `assets`: `id` (TEXT PK), `name` (TEXT), `asset_type` (TEXT: `vehicle_2w` | `vehicle_4w` | `split_ac` | `ro_purifier` | `washing_machine` | `inverter_battery` | `refrigerator` | `custom_asset`), `brand`, `model`, `identifier_code`, `purchase_date`, `purchase_price_minor` (INTEGER), `warranty_expires_on`, `current_odometer_km` (INTEGER), `service_vendor_name`, `service_vendor_phone`, `household_id` (TEXT, nullable), `is_archived` (INTEGER), `created_at`, `updated_at` (TEXT).
@@ -40,6 +40,7 @@ Defined in `src/db/client.ts`:
 - `recurring_bills`: `id` (TEXT PK), `title` (TEXT), `amount_minor` (INTEGER), `interval_months` (INTEGER), `next_due_date` (`YYYY-MM-DD`), `category_id` (TEXT FK → `categories.id`), `bill_kind` (`emi` | `class_fee` | `utility_bill` | `chit_gold` | `subscription` | `fixed`), `total_installments` (INTEGER, nullable), `paid_installments` (INTEGER), `notes`, `is_active` (INTEGER), `updated_at` (TEXT).
 - `income_entries`: `id` (TEXT PK), `source_name`, `source_type` (`salary` | `freelance` | `investment` | `friend_repayment` | `other`), `amount_minor` (INTEGER), `received_date` (`YYYY-MM-DD`), `linked_receivable_id`, `notes`, `created_at`, `updated_at` (TEXT).
 - `receivables` & `receivable_payments`: Friend lump-sum loans (`loan`) and credit-card EMIs (`card_emi`) with partial repayment history (`collected_minor`, `principal_minor`, `monthly_emi_minor`, `total_months`, `paid_months`, `next_due_date`, `is_settled`). Collected payments atomically credit `income_entries` as `friend_repayment`.
+- `split_groups`, `split_group_members`, `expense_splits`, `split_participants`: Reusable split groups with saved rosters, snapshot-isolated per-expense splits using exact integer remainder distribution (`totalMinor % count`), `is_app_user`/`invite_status`/`settlement_status` tracking, and `linked_income_id` FK → `income_entries.id` (Phase 1 & 2 implemented).
 - `sync_outbox`: `id` (TEXT PK `${entity_type}:${entity_id}`), `entity_type`, `entity_id`, `operation` (`upsert` | `delete`), `updated_at`, `attempts` (INTEGER), `last_error`.
 - `sync_meta`: `key` (TEXT PK), `value` (`synced_uid`, `last_pulled_at`, `last_synced_at`, `last_sync_error`, `preferred_currency`, `preferred_theme`, `profile_name`, `profile_mobile`, `profile_email`, `profile_city`, `profile_local_avatar_uri`, `profile_photo_url`, `profile_auth_provider`).
 - **Indexes:** `idx_expenses_date`, `idx_expenses_asset`, `idx_schedules_due`.
@@ -78,6 +79,12 @@ Defined in `src/db/client.ts`:
   - `src/utils/validation.ts`: Shared form validators (`validateEmail`, `validatePassword`, `validateMobile`, `validateBoundedText`, `validateIsoDateField`, `validateIntegerField`, `validateAmountField`).
   - `src/components/SmartFillCard.tsx`: Reusable dark-mode-aware collapsible SMS / invoice / warranty text auto-fill card (`asset/new.tsx`, `asset/edit.tsx`).
   - `src/services/budgetService.ts`: `getMonthlyBudgetMinor`, `setMonthlyBudgetMinor`, `subscribeMonthlyBudget`, `evaluateBudgetStatus` (stored in `sync_meta` under `monthly_budget_minor`).
+  - `src/utils/splitMath.ts`: `calculateEqualShares`, `resolveDraftParticipants`, `computeSplitSummary`.
+  - `src/utils/upiApps.ts`: `buildUpiQuery`, `buildUpiDeepLink`, `getAvailableUpiApps`, `launchUpiApp`, `isValidUpiVpa`, `UPI_APP_OPTIONS`.
+  - `plugins/withAndroidUpiQueries.js`: Expo Android config plugin adding `<queries>` intents for UPI apps (registered in `app.json` alongside iOS `LSApplicationQueriesSchemes`).
+  - `src/db/repositories/splitGroupRepo.ts`: `normalizePhone`, `listSplitGroupsWithCounts`, `getSplitGroupMembers`, `createSplitGroup`, `addOrUpdateGroupMember`, `removeGroupMember`, `linkGroupMemberToAppUser`, `archiveSplitGroup`.
+  - `src/db/repositories/splitRepo.ts`: `createSplitForExpense`, `getSplitDetail`, `getSplitByExpenseId`, `listSplitsSummary`, `markParticipantPaid`, `undoParticipantPaid`, `deleteSplitLinkedRepaymentsForExpense`, `syncSplitTotalForExpenseEdit`.
+  - `src/__tests__/splitMath.test.ts` & `src/__tests__/splitRepo.test.ts`: Unit & in-memory `node:sqlite` integration tests for remainder math, phone normalization, UPI query building, snapshot isolation, income crediting/rollback, and `sync_outbox` enqueueing.
   - `src/db/repositories/recurringRepo.ts`: `listRecurringBills`, `getMonthlyFixedCommitmentTotal`, `createRecurringBill`, `markRecurringBillPaid` (logs expense + increments `paid_installments` + advances `next_due_date` + auto-completes finite EMIs), `deleteRecurringBill`.
   - `src/db/repositories/incomeRepo.ts`: `listIncomeEntries`, `getMonthlyIncomeTotal`, `createIncomeEntry`, `deleteIncomeEntry`.
   - `src/db/repositories/receivableRepo.ts`: `listReceivables`, `getReceivableSummary`, `createReceivable`, `recordReceivablePayment` (transactional partial payments + auto `friend_repayment` income entry), `getPaymentsForReceivable`, `deleteReceivable`.

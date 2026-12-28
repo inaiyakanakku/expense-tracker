@@ -307,5 +307,72 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
       PRAGMA user_version = 5;
       COMMIT;
     `);
+    currentVersion = 5;
+  }
+
+  if (currentVersion < 6) {
+    await db.execAsync(`
+      BEGIN TRANSACTION;
+
+      CREATE TABLE IF NOT EXISTS split_groups (
+        id TEXT PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        icon TEXT,
+        default_currency TEXT NOT NULL DEFAULT 'INR',
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS split_group_members (
+        id TEXT PRIMARY KEY NOT NULL,
+        group_id TEXT NOT NULL REFERENCES split_groups(id) ON DELETE CASCADE,
+        display_name TEXT NOT NULL,
+        phone TEXT,
+        app_uid TEXT,
+        is_app_user INTEGER NOT NULL DEFAULT 0,
+        invite_status TEXT NOT NULL DEFAULT 'not_invited',
+        is_active INTEGER NOT NULL DEFAULT 1,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS expense_splits (
+        id TEXT PRIMARY KEY NOT NULL,
+        expense_id TEXT NOT NULL REFERENCES expenses(id) ON DELETE CASCADE,
+        group_id TEXT REFERENCES split_groups(id) ON DELETE SET NULL,
+        payer_uid TEXT,
+        title TEXT NOT NULL,
+        total_amount_minor INTEGER NOT NULL,
+        split_method TEXT NOT NULL DEFAULT 'equal',
+        participant_count INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS split_participants (
+        id TEXT PRIMARY KEY NOT NULL,
+        split_id TEXT NOT NULL REFERENCES expense_splits(id) ON DELETE CASCADE,
+        display_name TEXT NOT NULL,
+        phone TEXT,
+        app_uid TEXT,
+        is_app_user INTEGER NOT NULL DEFAULT 0,
+        invite_status TEXT NOT NULL DEFAULT 'not_invited',
+        share_minor INTEGER NOT NULL,
+        paid_minor INTEGER NOT NULL DEFAULT 0,
+        settlement_status TEXT NOT NULL DEFAULT 'unpaid',
+        payment_method TEXT,
+        paid_on TEXT,
+        linked_income_id TEXT REFERENCES income_entries(id) ON DELETE SET NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_split_group_members_group ON split_group_members(group_id, is_active, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_split_participants_split ON split_participants(split_id);
+      CREATE INDEX IF NOT EXISTS idx_split_participants_status ON split_participants(settlement_status);
+
+      PRAGMA user_version = 6;
+      COMMIT;
+    `);
   }
 }

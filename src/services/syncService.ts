@@ -428,6 +428,96 @@ async function buildFirestorePayload(
     };
   }
 
+  if (entityType === 'splitGroups') {
+    const row = await db.getFirstAsync<any>(`SELECT * FROM split_groups WHERE id = ?`, [entityId]);
+    if (!row) return { id: entityId, updatedAt: fallbackUpdatedAt, deletedAt: fallbackUpdatedAt };
+    return {
+      id: row.id,
+      name: row.name,
+      icon: row.icon ?? null,
+      defaultCurrency: row.default_currency ?? 'INR',
+      isArchived: Boolean(row.is_archived),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at ?? row.created_at ?? fallbackUpdatedAt,
+      deletedAt: null,
+    };
+  }
+
+  if (entityType === 'splitGroupMembers') {
+    const row = await db.getFirstAsync<any>(`SELECT * FROM split_group_members WHERE id = ?`, [entityId]);
+    if (!row) return { id: entityId, updatedAt: fallbackUpdatedAt, deletedAt: fallbackUpdatedAt };
+    return {
+      id: row.id,
+      groupId: row.group_id,
+      displayName: row.display_name,
+      phone: row.phone ?? null,
+      appUid: row.app_uid ?? null,
+      isAppUser: Boolean(row.is_app_user),
+      inviteStatus: row.invite_status ?? 'not_invited',
+      isActive: Boolean(row.is_active),
+      sortOrder: Number(row.sort_order ?? 0),
+      updatedAt: row.updated_at ?? fallbackUpdatedAt,
+      deletedAt: null,
+    };
+  }
+
+  if (entityType === 'incomeEntries') {
+    const row = await db.getFirstAsync<any>(`SELECT * FROM income_entries WHERE id = ?`, [entityId]);
+    if (!row) return { id: entityId, updatedAt: fallbackUpdatedAt, deletedAt: fallbackUpdatedAt };
+    return {
+      id: row.id,
+      sourceName: row.source_name,
+      sourceType: row.source_type ?? 'other',
+      amountMinor: Number(row.amount_minor),
+      receivedDate: row.received_date,
+      linkedReceivableId: row.linked_receivable_id ?? null,
+      notes: row.notes ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at ?? row.created_at ?? fallbackUpdatedAt,
+      deletedAt: null,
+    };
+  }
+
+  if (entityType === 'splits') {
+    const row = await db.getFirstAsync<any>(`SELECT * FROM expense_splits WHERE id = ?`, [entityId]);
+    if (!row) return { id: entityId, updatedAt: fallbackUpdatedAt, deletedAt: fallbackUpdatedAt };
+    return {
+      id: row.id,
+      expenseId: row.expense_id,
+      groupId: row.group_id ?? null,
+      payerUid: row.payer_uid ?? null,
+      title: row.title,
+      totalAmountMinor: Number(row.total_amount_minor),
+      splitMethod: row.split_method ?? 'equal',
+      participantCount: Number(row.participant_count ?? 2),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at ?? row.created_at ?? fallbackUpdatedAt,
+      deletedAt: null,
+    };
+  }
+
+  if (entityType === 'splitParticipants') {
+    const row = await db.getFirstAsync<any>(`SELECT * FROM split_participants WHERE id = ?`, [entityId]);
+    if (!row) return { id: entityId, updatedAt: fallbackUpdatedAt, deletedAt: fallbackUpdatedAt };
+    return {
+      id: row.id,
+      splitId: row.split_id,
+      displayName: row.display_name,
+      phone: row.phone ?? null,
+      appUid: row.app_uid ?? null,
+      isAppUser: Boolean(row.is_app_user),
+      inviteStatus: row.invite_status ?? 'not_invited',
+      shareMinor: Number(row.share_minor),
+      paidMinor: Number(row.paid_minor ?? 0),
+      settlementStatus: row.settlement_status ?? 'unpaid',
+      paymentMethod: row.payment_method ?? null,
+      paidOn: row.paid_on ?? null,
+      linkedIncomeId: row.linked_income_id ?? null,
+      updatedAt: row.updated_at ?? fallbackUpdatedAt,
+      deletedAt: null,
+    };
+  }
+
   const row = await db.getFirstAsync<any>(`SELECT * FROM expenses WHERE id = ?`, [entityId]);
   if (!row) return { id: entityId, updatedAt: fallbackUpdatedAt, deletedAt: fallbackUpdatedAt };
   return {
@@ -455,7 +545,13 @@ async function pushOutboxChanges(db: SQLiteDatabase, uid: string): Promise<numbe
        WHEN 'categories' THEN 1
        WHEN 'assets' THEN 2
        WHEN 'schedules' THEN 3
-       ELSE 4
+       WHEN 'expenses' THEN 4
+       WHEN 'splitGroups' THEN 5
+       WHEN 'splitGroupMembers' THEN 6
+       WHEN 'incomeEntries' THEN 7
+       WHEN 'splits' THEN 8
+       WHEN 'splitParticipants' THEN 9
+       ELSE 10
      END, updated_at ASC`
   );
 
@@ -498,7 +594,17 @@ async function pushOutboxChanges(db: SQLiteDatabase, uid: string): Promise<numbe
 async function pullRemoteChanges(db: SQLiteDatabase, uid: string): Promise<number> {
   const firestore = getFirestoreDb();
   const lastPulledAt = (await getMeta(db, 'last_pulled_at')) || '';
-  const entityOrder: SyncEntityType[] = ['categories', 'assets', 'schedules', 'expenses'];
+  const entityOrder: SyncEntityType[] = [
+    'categories',
+    'assets',
+    'schedules',
+    'expenses',
+    'splitGroups',
+    'splitGroupMembers',
+    'incomeEntries',
+    'splits',
+    'splitParticipants',
+  ];
 
   const remoteBatches = await Promise.all(
     entityOrder.map(async (entityType) => {
@@ -529,8 +635,19 @@ async function pullRemoteChanges(db: SQLiteDatabase, uid: string): Promise<numbe
           maxUpdatedAt = remoteUpdatedAt;
         }
 
-        const table =
-          batch.entityType === 'schedules' ? 'maintenance_schedules' : batch.entityType;
+        const tableMap: Record<SyncEntityType, string> = {
+          categories: 'categories',
+          assets: 'assets',
+          schedules: 'maintenance_schedules',
+          expenses: 'expenses',
+          attachments: 'expense_attachments',
+          splitGroups: 'split_groups',
+          splitGroupMembers: 'split_group_members',
+          incomeEntries: 'income_entries',
+          splits: 'expense_splits',
+          splitParticipants: 'split_participants',
+        };
+        const table = tableMap[batch.entityType];
         const localRow = await db.getFirstAsync<{ updated_at: string | null }>(
           `SELECT updated_at FROM ${table} WHERE id = ?`,
           [item.id]
@@ -651,6 +768,140 @@ async function pullRemoteChanges(db: SQLiteDatabase, uid: string): Promise<numbe
             ]
           );
           schedulesChanged = true;
+        } else if (batch.entityType === 'splitGroups') {
+          await db.runAsync(
+            `INSERT INTO split_groups (id, name, icon, default_currency, is_archived, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               icon = excluded.icon,
+               default_currency = excluded.default_currency,
+               is_archived = excluded.is_archived,
+               updated_at = excluded.updated_at`,
+            [
+              item.id,
+              String(data.name ?? 'Group'),
+              data.icon ?? null,
+              String(data.defaultCurrency ?? 'INR'),
+              data.isArchived ? 1 : 0,
+              String(data.createdAt ?? remoteUpdatedAt),
+              remoteUpdatedAt,
+            ]
+          );
+        } else if (batch.entityType === 'splitGroupMembers') {
+          await db.runAsync(
+            `INSERT INTO split_group_members (
+               id, group_id, display_name, phone, app_uid, is_app_user, invite_status, is_active, sort_order, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               display_name = excluded.display_name,
+               phone = excluded.phone,
+               app_uid = excluded.app_uid,
+               is_app_user = excluded.is_app_user,
+               invite_status = excluded.invite_status,
+               is_active = excluded.is_active,
+               sort_order = excluded.sort_order,
+               updated_at = excluded.updated_at`,
+            [
+              item.id,
+              String(data.groupId),
+              String(data.displayName ?? 'Member'),
+              data.phone ?? null,
+              data.appUid ?? null,
+              data.isAppUser ? 1 : 0,
+              String(data.inviteStatus ?? 'not_invited'),
+              data.isActive === false ? 0 : 1,
+              Number(data.sortOrder ?? 0),
+              remoteUpdatedAt,
+            ]
+          );
+        } else if (batch.entityType === 'incomeEntries') {
+          await db.runAsync(
+            `INSERT INTO income_entries (
+               id, source_name, source_type, amount_minor, received_date, linked_receivable_id, notes, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               source_name = excluded.source_name,
+               source_type = excluded.source_type,
+               amount_minor = excluded.amount_minor,
+               received_date = excluded.received_date,
+               linked_receivable_id = excluded.linked_receivable_id,
+               notes = excluded.notes,
+               updated_at = excluded.updated_at`,
+            [
+              item.id,
+              String(data.sourceName ?? 'Income'),
+              String(data.sourceType ?? 'other'),
+              Number(data.amountMinor ?? 0),
+              String(data.receivedDate),
+              data.linkedReceivableId ?? null,
+              data.notes ?? null,
+              String(data.createdAt ?? remoteUpdatedAt),
+              remoteUpdatedAt,
+            ]
+          );
+        } else if (batch.entityType === 'splits') {
+          await db.runAsync(
+            `INSERT INTO expense_splits (
+               id, expense_id, group_id, payer_uid, title, total_amount_minor, split_method, participant_count, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               group_id = excluded.group_id,
+               payer_uid = excluded.payer_uid,
+               title = excluded.title,
+               total_amount_minor = excluded.total_amount_minor,
+               split_method = excluded.split_method,
+               participant_count = excluded.participant_count,
+               updated_at = excluded.updated_at`,
+            [
+              item.id,
+              String(data.expenseId),
+              data.groupId ?? null,
+              data.payerUid ?? null,
+              String(data.title ?? 'Split'),
+              Number(data.totalAmountMinor ?? 0),
+              String(data.splitMethod ?? 'equal'),
+              Number(data.participantCount ?? 2),
+              String(data.createdAt ?? remoteUpdatedAt),
+              remoteUpdatedAt,
+            ]
+          );
+        } else if (batch.entityType === 'splitParticipants') {
+          await db.runAsync(
+            `INSERT INTO split_participants (
+               id, split_id, display_name, phone, app_uid, is_app_user, invite_status,
+               share_minor, paid_minor, settlement_status, payment_method, paid_on, linked_income_id, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               display_name = excluded.display_name,
+               phone = excluded.phone,
+               app_uid = excluded.app_uid,
+               is_app_user = excluded.is_app_user,
+               invite_status = excluded.invite_status,
+               share_minor = excluded.share_minor,
+               paid_minor = excluded.paid_minor,
+               settlement_status = excluded.settlement_status,
+               payment_method = excluded.payment_method,
+               paid_on = excluded.paid_on,
+               linked_income_id = excluded.linked_income_id,
+               updated_at = excluded.updated_at`,
+            [
+              item.id,
+              String(data.splitId),
+              String(data.displayName ?? 'Participant'),
+              data.phone ?? null,
+              data.appUid ?? null,
+              data.isAppUser ? 1 : 0,
+              String(data.inviteStatus ?? 'not_invited'),
+              Number(data.shareMinor ?? 0),
+              Number(data.paidMinor ?? 0),
+              String(data.settlementStatus ?? 'unpaid'),
+              data.paymentMethod ?? null,
+              data.paidOn ?? null,
+              data.linkedIncomeId ?? null,
+              remoteUpdatedAt,
+            ]
+          );
         } else {
           await db.runAsync(
             `INSERT INTO expenses (

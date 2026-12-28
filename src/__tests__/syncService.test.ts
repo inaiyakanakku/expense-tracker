@@ -162,6 +162,66 @@ function createSyncDbAdapter() {
       key TEXT PRIMARY KEY NOT NULL,
       value TEXT
     );
+    CREATE TABLE income_entries (
+      id TEXT PRIMARY KEY NOT NULL,
+      source_name TEXT NOT NULL,
+      source_type TEXT NOT NULL DEFAULT 'salary',
+      amount_minor INTEGER NOT NULL,
+      received_date TEXT NOT NULL,
+      linked_receivable_id TEXT,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE split_groups (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL,
+      icon TEXT,
+      default_currency TEXT NOT NULL DEFAULT 'INR',
+      is_archived INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE split_group_members (
+      id TEXT PRIMARY KEY NOT NULL,
+      group_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      phone TEXT,
+      app_uid TEXT,
+      is_app_user INTEGER NOT NULL DEFAULT 0,
+      invite_status TEXT NOT NULL DEFAULT 'not_invited',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE expense_splits (
+      id TEXT PRIMARY KEY NOT NULL,
+      expense_id TEXT NOT NULL,
+      group_id TEXT,
+      payer_uid TEXT,
+      title TEXT NOT NULL,
+      total_amount_minor INTEGER NOT NULL,
+      split_method TEXT NOT NULL DEFAULT 'equal',
+      participant_count INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE split_participants (
+      id TEXT PRIMARY KEY NOT NULL,
+      split_id TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      phone TEXT,
+      app_uid TEXT,
+      is_app_user INTEGER NOT NULL DEFAULT 0,
+      invite_status TEXT NOT NULL DEFAULT 'not_invited',
+      share_minor INTEGER NOT NULL,
+      paid_minor INTEGER NOT NULL DEFAULT 0,
+      settlement_status TEXT NOT NULL DEFAULT 'unpaid',
+      payment_method TEXT,
+      paid_on TEXT,
+      linked_income_id TEXT,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   return {
