@@ -1,5 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { getDb } from '../client';
+import { enqueueSyncOutbox } from '../syncOutbox';
+import { scheduleBackgroundSync } from '../../services/syncService';
 import { addMonthsClamped, isValidIsoDate } from '../../utils/dates';
 
 export type ReceivableKind = 'loan' | 'card_emi';
@@ -233,13 +235,14 @@ export async function recordReceivablePayment(input: {
     );
 
     if (input.recordAsIncome !== false) {
+      const incomeId = Crypto.randomUUID();
       await db.runAsync(
         `INSERT INTO income_entries (
            id, source_name, source_type, amount_minor, received_date,
            linked_receivable_id, notes, created_at, updated_at
          ) VALUES (?, ?, 'friend_repayment', ?, ?, ?, ?, ?, ?)`,
         [
-          Crypto.randomUUID(),
+          incomeId,
           `${rec.person_name} · ${rec.title}`,
           input.amountMinor,
           input.paidDate,
@@ -254,6 +257,7 @@ export async function recordReceivablePayment(input: {
           nowIso,
         ]
       );
+      await enqueueSyncOutbox(db, 'incomeEntries', incomeId, 'upsert', nowIso);
     }
 
     result = {
@@ -265,6 +269,9 @@ export async function recordReceivablePayment(input: {
     };
   });
 
+  if (input.recordAsIncome !== false) {
+    scheduleBackgroundSync();
+  }
   return result;
 }
 

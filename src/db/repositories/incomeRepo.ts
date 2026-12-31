@@ -1,5 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { getDb } from '../client';
+import { enqueueSyncOutbox } from '../syncOutbox';
+import { scheduleBackgroundSync } from '../../services/syncService';
 import { isValidIsoDate } from '../../utils/dates';
 
 export type IncomeSourceType =
@@ -72,23 +74,27 @@ export async function createIncomeEntry(input: {
   const id = Crypto.randomUUID();
   const nowIso = new Date().toISOString();
   const db = await getDb();
-  await db.runAsync(
-    `INSERT INTO income_entries (
-       id, source_name, source_type, amount_minor, received_date,
-       linked_receivable_id, notes, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      sourceName,
-      input.sourceType,
-      input.amountMinor,
-      input.receivedDate,
-      input.linkedReceivableId ?? null,
-      input.notes?.trim() || null,
-      nowIso,
-      nowIso,
-    ]
-  );
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO income_entries (
+         id, source_name, source_type, amount_minor, received_date,
+         linked_receivable_id, notes, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        sourceName,
+        input.sourceType,
+        input.amountMinor,
+        input.receivedDate,
+        input.linkedReceivableId ?? null,
+        input.notes?.trim() || null,
+        nowIso,
+        nowIso,
+      ]
+    );
+    await enqueueSyncOutbox(db, 'incomeEntries', id, 'upsert', nowIso);
+  });
+  scheduleBackgroundSync();
 
   return {
     id,
@@ -105,5 +111,10 @@ export async function createIncomeEntry(input: {
 
 export async function deleteIncomeEntry(id: string): Promise<void> {
   const db = await getDb();
-  await db.runAsync(`DELETE FROM income_entries WHERE id = ?`, [id]);
+  const nowIso = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(`DELETE FROM income_entries WHERE id = ?`, [id]);
+    await enqueueSyncOutbox(db, 'incomeEntries', id, 'delete', nowIso);
+  });
+  scheduleBackgroundSync();
 }

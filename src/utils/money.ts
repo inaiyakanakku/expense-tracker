@@ -62,11 +62,16 @@ export function formatInr(amountMinor: number): string {
 
 /**
  * Converts a major-unit numeric string into integer minor units (1/100ths), or null if invalid/negative.
+ * Strips commas, spaces, and common currency symbols (e.g. "₹1,500.50" -> 150050).
  */
 export function parseAmountToMinor(input: string): number | null {
-  const trimmed = input.trim();
-  if (!trimmed) return null;
-  const parsed = Number.parseFloat(trimmed);
+  const cleaned = input
+    .trim()
+    .replace(/(?:AED|INR|USD|EUR|GBP|SGD|S\$|Rs\.?)/gi, '')
+    .replace(/[₹$€£,\s]/g, '');
+  if (!cleaned) return null;
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const parsed = Number(cleaned);
   if (!Number.isFinite(parsed) || parsed < 0) return null;
   return Math.round(parsed * 100);
 }

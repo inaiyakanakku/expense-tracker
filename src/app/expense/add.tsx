@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -195,13 +196,16 @@ export default function AddExpenseScreen() {
           setNotes(existing.notes ?? '');
           setExistingAttachmentId(existing.attachment_id);
           setExistingAttachmentUri(existing.attachment_uri);
+        } else if (catRows.length > 0) {
+          setSelectedCategoryId((prev) =>
+            catRows.some((c) => c.id === prev) ? prev : catRows[0].id
+          );
         }
       } catch (err) {
         if (!active) return;
-        Alert.alert(
-          'Load failed',
-          err instanceof Error ? err.message : 'Unable to load expense form data.'
-        );
+        const msg = err instanceof Error ? err.message : 'Unable to load expense form data.';
+        setFormError(msg);
+        Alert.alert('Load failed', msg);
       } finally {
         if (active) setIsLoadingEdit(false);
       }
@@ -364,6 +368,10 @@ export default function AddExpenseScreen() {
   }
 
   function handlePickReceipt() {
+    if (Platform.OS === 'web') {
+      void launchLibrary();
+      return;
+    }
     Alert.alert('Attach Bill / Receipt', 'Choose image source', [
       { text: 'Take Photo', onPress: () => void launchCamera() },
       { text: 'Choose from Library', onPress: () => void launchLibrary() },
@@ -435,6 +443,14 @@ export default function AddExpenseScreen() {
     setSmartFillSummary(`Filled: ${parsed.matchedFields.join(', ')} (${parsed.confidence} confidence)`);
   }
 
+  function safeGoBack() {
+    if (typeof router.canGoBack === 'function' && router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(tabs)');
+    }
+  }
+
   async function persistExpense(parsedOdometer: number | null, allowLowerOdometer: boolean) {
     const amountMinor = parseRupeesToMinor(amountInput);
     if (amountMinor == null || amountMinor <= 0) {
@@ -445,13 +461,17 @@ export default function AddExpenseScreen() {
       selectedAssetId && expenseType === 'fuel' ? parseFuelLitersToMl(fuelLitersInput) : null;
 
     const expenseId = editingExpenseId ?? Crypto.randomUUID();
+    const resolvedCategory =
+      categories.length === 0 || categories.some((c) => c.id === selectedCategoryId)
+        ? selectedCategoryId
+        : categories[0].id;
     const categoryName =
-      categories.find((c) => c.id === selectedCategoryId)?.name ?? 'Shared Expense';
+      categories.find((c) => c.id === resolvedCategory)?.name ?? 'Shared Expense';
     const shouldCreateSplit = !isEditing && splitEnabled;
 
     const payload = {
       id: expenseId,
-      categoryId: selectedCategoryId,
+      categoryId: resolvedCategory,
       assetId: selectedAssetId,
       scheduleId: selectedAssetId ? selectedScheduleId : null,
       amountMinor,
@@ -494,7 +514,7 @@ export default function AddExpenseScreen() {
       }
     }
 
-    router.back();
+    safeGoBack();
   }
 
   async function handleSave() {
@@ -548,10 +568,9 @@ export default function AddExpenseScreen() {
               try {
                 await persistExpense(parsedOdometer, true);
               } catch (err) {
-                Alert.alert(
-                  'Save failed',
-                  err instanceof Error ? err.message : 'Unable to save expense.'
-                );
+                const msg = err instanceof Error ? err.message : 'Unable to save expense.';
+                setFormError(msg);
+                Alert.alert('Save failed', msg);
               } finally {
                 setIsSaving(false);
               }
@@ -566,7 +585,9 @@ export default function AddExpenseScreen() {
     try {
       await persistExpense(parsedOdometer, false);
     } catch (err) {
-      Alert.alert('Save failed', err instanceof Error ? err.message : 'Unable to save expense.');
+      const msg = err instanceof Error ? err.message : 'Unable to save expense.';
+      setFormError(msg);
+      Alert.alert('Save failed', msg);
     } finally {
       setIsSaving(false);
     }
@@ -586,12 +607,11 @@ export default function AddExpenseScreen() {
             setIsSaving(true);
             try {
               await deleteExpenseWithScheduleRecalc(editingExpenseId);
-              router.back();
+              safeGoBack();
             } catch (err) {
-              Alert.alert(
-                'Delete failed',
-                err instanceof Error ? err.message : 'Unable to delete expense.'
-              );
+              const msg = err instanceof Error ? err.message : 'Unable to delete expense.';
+              setFormError(msg);
+              Alert.alert('Delete failed', msg);
             } finally {
               setIsSaving(false);
             }
@@ -1195,12 +1215,17 @@ export default function AddExpenseScreen() {
           },
         ]}
       >
+        {formError ? <FormErrorBanner message={formError} /> : null}
         <Pressable
           onPress={handleSave}
           disabled={isSaving || isLoadingEdit}
-          style={[styles.saveButton, (isSaving || isLoadingEdit) && styles.saveButtonDisabled]}
+          style={[
+            styles.saveButton,
+            { backgroundColor: themeColors.accent },
+            (isSaving || isLoadingEdit) && styles.saveButtonDisabled,
+          ]}
         >
-          <Text style={styles.saveButtonText}>
+          <Text style={[styles.saveButtonText, { color: themeColors.textOnDark }]}>
             {isSaving
               ? 'Saving...'
               : isEditing
